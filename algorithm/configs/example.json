@@ -1,0 +1,47 @@
+{
+  "data": {
+    "csv_path": "algorithm/data/example.csv",
+    "timestamp_col": "timestamp",
+    "target_cols": [
+      "value"
+    ],
+    "feature_cols": [
+      "feature_1",
+      "feature_2"
+    ],
+    "seq_len": 48,
+    "label_len": 24,
+    "pred_len": 24,
+    "train_ratio": 0.7,
+    "val_ratio": 0.2,
+    "batch_size": 32,
+    "num_workers": 0,
+    "drop_last": false
+  },
+  "model": {
+    "model_name": "informer",
+    "d_model": 64,
+    "n_heads": 4,
+    "e_layers": 2,
+    "d_layers": 1,
+    "d_ff": 128,
+    "dropout": 0.1,
+    "activation": "gelu",
+    "factor": 5,
+    "moving_avg": 25,
+    "output_attention": false
+  },
+  "training": {
+    "epochs": 10,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 3,
+    "amp": true,
+    "grad_clip": 1.0,
+    "device": "auto",
+    "seed": 42,
+    "use_data_parallel": true,
+    "output_dir": "algorithm/artifacts",
+    "log_interval": 10
+  }
+}
