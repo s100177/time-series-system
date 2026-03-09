@@ -1,4 +1,5 @@
 from celery import Celery
+from kombu import Queue
 
 from app.config import get_settings
 
@@ -20,4 +21,12 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     worker_prefetch_multiplier=1,
+    task_default_queue="default",
+    task_queues=(
+        Queue("default"),
+        Queue(settings.celery_preprocess_queue),
+    ),
+    task_routes={
+        "app.tasks.preprocess_dataset": {"queue": settings.celery_preprocess_queue},
+    },
 )

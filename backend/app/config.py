@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379/0"
     celery_broker_url: str = "redis://redis:6379/1"
     celery_result_backend: str = "redis://redis:6379/2"
+    celery_preprocess_queue: str = "preprocessing"
+    cache_default_ttl_seconds: int = 3600
 
     storage_root: Path = Path("/app/storage")
     raw_data_root: Path = Path("/app/storage/raw")
