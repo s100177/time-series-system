@@ -22,12 +22,12 @@ class Settings(BaseSettings):
     celery_preprocess_queue: str = "preprocessing"
     cache_default_ttl_seconds: int = 3600
 
-    storage_root: Path = Path("/app/storage")
-    raw_data_root: Path = Path("/app/storage/raw")
-    processed_data_root: Path = Path("/app/storage/processed")
-    model_root: Path = Path("/app/storage/models")
-    prediction_root: Path = Path("/app/storage/predictions")
-    log_root: Path = Path("/app/storage/logs")
+    storage_root: Path = Path(__file__).resolve().parents[1] / "storage"
+    raw_data_root: Path = Path(__file__).resolve().parents[1] / "storage" / "raw"
+    processed_data_root: Path = Path(__file__).resolve().parents[1] / "storage" / "processed"
+    model_root: Path = Path(__file__).resolve().parents[1] / "storage" / "models"
+    prediction_root: Path = Path(__file__).resolve().parents[1] / "storage" / "predictions"
+    log_root: Path = Path(__file__).resolve().parents[1] / "storage" / "logs"
 
     secret_key: str = "change-me"
     jwt_expire_minutes: int = 60

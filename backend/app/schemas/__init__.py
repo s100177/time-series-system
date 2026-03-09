@@ -1,7 +1,14 @@
 from app.schemas.common import AppResponse, ErrorResponse, PaginatedResponse
+from app.schemas.auth import TokenResponse, UserClaims
 from app.schemas.dataset import DatasetCreate, DatasetRead
-from app.schemas.model import ModelCatalogItem
-from app.schemas.prediction import PredictionPoint, RealtimePredictionRequest, RealtimePredictionResponse
+from app.schemas.model import ModelCatalogItem, ModelCreate, ModelRead
+from app.schemas.prediction import (
+    PredictAcceptedData,
+    PredictRequest,
+    PredictionPoint,
+    TrainAcceptedData,
+    TrainRequest,
+)
 
 __all__ = [
     "AppResponse",
@@ -9,8 +16,14 @@ __all__ = [
     "DatasetRead",
     "ErrorResponse",
     "ModelCatalogItem",
+    "ModelCreate",
+    "ModelRead",
     "PaginatedResponse",
+    "PredictAcceptedData",
+    "PredictRequest",
     "PredictionPoint",
-    "RealtimePredictionRequest",
-    "RealtimePredictionResponse",
+    "TokenResponse",
+    "TrainAcceptedData",
+    "TrainRequest",
+    "UserClaims",
 ]

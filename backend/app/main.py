@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.error_handlers import register_exception_handlers
 from app.routers import api_router
 
 
@@ -29,6 +30,8 @@ app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     lifespan=lifespan,
+    description="REST API for time-series datasets, model management, training, and prediction.",
+    swagger_ui_parameters={"persistAuthorization": True},
 )
 
 app.add_middleware(
@@ -49,4 +52,5 @@ async def request_context_middleware(request: Request, call_next) -> Response:
     return response
 
 
+register_exception_handlers(app)
 app.include_router(api_router, prefix=settings.api_v1_prefix)

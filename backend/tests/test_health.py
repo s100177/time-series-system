@@ -1,8 +1,10 @@
-from fastapi.testclient import TestClient
+import httpx
+import pytest
 
 
-def test_healthz_returns_envelope(client: TestClient) -> None:
-    response = client.get("/api/v1/healthz")
+@pytest.mark.anyio
+async def test_healthz_returns_envelope(client: httpx.AsyncClient) -> None:
+    response = await client.get("/api/v1/healthz")
 
     assert response.status_code == 200
     payload = response.json()
@@ -13,8 +15,9 @@ def test_healthz_returns_envelope(client: TestClient) -> None:
     assert response.headers["X-Request-Id"] == payload["request_id"]
 
 
-def test_readyz_returns_ready(client: TestClient) -> None:
-    response = client.get("/api/v1/readyz")
+@pytest.mark.anyio
+async def test_readyz_returns_ready(client: httpx.AsyncClient) -> None:
+    response = await client.get("/api/v1/readyz")
 
     assert response.status_code == 200
     payload = response.json()
