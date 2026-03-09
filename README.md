@@ -1,0 +1,64 @@
+# 时序预测系统
+
+时序预测系统是一个面向企业业务场景的预测平台，覆盖数据集管理、预处理、模型训练、实时预测、批量预测、任务调度和结果可视化等核心能力。
+
+一期技术架构基于 `FastAPI + Celery + Redis + PostgreSQL/TimescaleDB + PyTorch/TS-Lib + Vue 3`，以 Docker Compose 作为标准部署形态，目标是在保证工程可维护性的前提下，快速交付可扩展的时序预测能力。
+
+## 核心能力
+
+- 数据集上传、预览、版本管理和质量报告
+- 统一的预处理任务调度
+- Informer、Autoformer、Transformer 等模型训练入口
+- 实时预测与批量预测
+- 统一任务中心与状态跟踪
+- 训练指标、预测结果与系统状态可视化
+
+## 技术栈
+
+| 领域 | 技术 |
+| --- | --- |
+| 前端 | Vue 3、TypeScript、Vite、Element Plus、ECharts |
+| 后端 | FastAPI、Pydantic |
+| 异步任务 | Celery、Redis |
+| 算法 | PyTorch、TS-Lib |
+| 数据库 | PostgreSQL、TimescaleDB |
+| 部署 | Docker、Docker Compose、Nginx |
+
+## 架构文档
+
+- [总体技术架构](docs/architecture.md)
+- [API 设计规范](docs/api-design.md)
+- [数据库设计](docs/database-design.md)
+- [部署架构](docs/deployment.md)
+
+## 逻辑架构
+
+```text
+Vue3 Console
+  -> FastAPI API
+     -> PostgreSQL / TimescaleDB
+     -> Celery + Redis
+        -> TS-Lib / PyTorch
+     -> File Storage
+```
+
+## 一期范围
+
+- 数据上传、预处理、训练、预测、任务中心和可视化工作台
+- 单机 Docker Compose 部署
+- 本地挂载卷保存原始数据、模型文件、日志和预测结果
+
+## 设计重点
+
+- 使用统一任务中心管理所有长耗时任务
+- 使用数据集版本和模型版本保证可追溯性
+- 使用算法适配层屏蔽 TS-Lib 与业务系统的直接耦合
+- 使用统一 API 响应、错误码和状态机规范降低联调成本
+
+## 后续演进
+
+- 多租户与更完整的权限体系
+- MinIO/S3 对象存储
+- Prometheus + Grafana 监控
+- Kubernetes 部署与弹性扩缩容
+- 自动评估与自动选型能力
