@@ -25,8 +25,12 @@ celery_app.conf.update(
     task_queues=(
         Queue("default"),
         Queue(settings.celery_preprocess_queue),
+        Queue(settings.celery_training_queue),
+        Queue(settings.celery_prediction_queue),
     ),
     task_routes={
         "app.tasks.preprocess_dataset": {"queue": settings.celery_preprocess_queue},
+        "app.tasks.train_model": {"queue": settings.celery_training_queue},
+        "app.tasks.batch_predict": {"queue": settings.celery_prediction_queue},
     },
 )

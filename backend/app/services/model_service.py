@@ -31,6 +31,19 @@ class ModelService:
                     "learning_rate": 0.0001,
                 },
             ),
+            ModelCatalogItem(
+                key="transformer",
+                name="Transformer",
+                description="Vanilla Transformer baseline for forecasting.",
+                default_train_config={
+                    "seq_len": 96,
+                    "label_len": 48,
+                    "pred_len": 24,
+                    "batch_size": 32,
+                    "epochs": 20,
+                    "learning_rate": 0.0001,
+                },
+            ),
         ]
 
     async def list_models(self) -> list[ModelRead]:

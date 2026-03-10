@@ -1,29 +1,51 @@
+from app.schemas.auth import (
+    CurrentUserResponse,
+    LoginRequest,
+    RefreshRequest,
+    TokenResponse,
+    UserClaims,
+)
 from app.schemas.common import AppResponse, ErrorResponse, PaginatedResponse
-from app.schemas.auth import TokenResponse, UserClaims
 from app.schemas.dataset import DatasetCreate, DatasetRead
 from app.schemas.model import ModelCatalogItem, ModelCreate, ModelRead
 from app.schemas.prediction import (
-    PredictAcceptedData,
     PredictRequest,
+    PredictionJobCreateRequest,
+    PredictionJobCreateResponse,
+    PredictionJobDetail,
+    PredictionJobListItem,
+    PredictionJobResultSummary,
     PredictionPoint,
-    TrainAcceptedData,
-    TrainRequest,
+    RealtimePredictRequest,
+    RealtimePredictResponse,
 )
+from app.schemas.task import TaskActionResponse, TaskDetail, TaskListItem, TaskLogItem
 
 __all__ = [
     "AppResponse",
+    "CurrentUserResponse",
     "DatasetCreate",
     "DatasetRead",
     "ErrorResponse",
+    "LoginRequest",
     "ModelCatalogItem",
     "ModelCreate",
     "ModelRead",
     "PaginatedResponse",
-    "PredictAcceptedData",
     "PredictRequest",
     "PredictionPoint",
+    "PredictionJobCreateRequest",
+    "PredictionJobCreateResponse",
+    "PredictionJobDetail",
+    "PredictionJobListItem",
+    "PredictionJobResultSummary",
+    "RealtimePredictRequest",
+    "RealtimePredictResponse",
+    "RefreshRequest",
+    "TaskActionResponse",
+    "TaskDetail",
+    "TaskListItem",
+    "TaskLogItem",
     "TokenResponse",
-    "TrainAcceptedData",
-    "TrainRequest",
     "UserClaims",
 ]

@@ -1,32 +1,466 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from fastapi import UploadFile
+from sqlalchemy import Select, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.config import get_settings
+from app.database import AsyncSessionLocal
+from app.error_handlers import BusinessException, ERROR_CODES
+from app.models.audit_log import AuditLog
+from app.models.dataset import Dataset
+from app.models.dataset_version import DatasetVersion
+from app.models.preprocess_job import PreprocessJob
+from app.models.task_run import TaskRun
 from app.schemas.common import PaginatedResponse
-from app.schemas.dataset import DatasetCreate, DatasetRead
-from app.services.store import InMemoryStore
+from app.schemas.dataset import (
+    DatasetListItem,
+    DatasetPreviewResponse,
+    DatasetQualityReportResponse,
+    DatasetRead,
+    DatasetUploadMetadata,
+    DatasetVersionRead,
+    PreprocessConfigRequest,
+    PreprocessTaskResponse,
+)
+
+
+settings = get_settings()
+SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
+MAX_UPLOAD_BYTES = 1024 * 1024 * 1024  # 1GB
+
+
+@dataclass(slots=True)
+class AuditContext:
+    request_id: str
+    user_id: int | None
+    ip_address: str | None
+    user_agent: str | None
 
 
 class DatasetService:
-    async def list_datasets(self, page: int = 1, page_size: int = 20) -> PaginatedResponse[DatasetRead]:
-        items = await InMemoryStore.list_datasets()
-        start = (page - 1) * page_size
-        end = start + page_size
-        return PaginatedResponse[DatasetRead](
-            items=items[start:end],
-            page=page,
-            page_size=page_size,
-            total=len(items),
-        )
+    async def create_dataset_with_file(
+        self,
+        session: AsyncSession,
+        *,
+        file: UploadFile,
+        metadata: DatasetUploadMetadata,
+        audit: AuditContext | None = None,
+    ) -> DatasetVersion:
+        filename = Path(file.filename or "").name
+        suffix = Path(filename).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
+            raise BusinessException(
+                code=ERROR_CODES["VALIDATION_ERROR"].code,
+                message="only .csv/.xlsx/.xls files are supported",
+                status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            )
 
-    async def create_dataset(self, payload: DatasetCreate) -> DatasetRead:
-        dataset = DatasetRead(
-            id=0,
-            name=payload.name,
-            description=payload.description,
-            time_column=payload.time_column,
-            target_columns=payload.target_columns,
-            frequency=payload.frequency,
+        dataset = Dataset(
+            name=metadata.name,
+            description=metadata.description,
+            owner_id=audit.user_id if audit else None,
+            status="active",
+        )
+        session.add(dataset)
+        await session.flush()
+
+        version = DatasetVersion(
+            dataset_id=dataset.id,
+            version_no=1,
+            source_type="upload",
+            time_column=metadata.time_column,
+            target_columns=metadata.target_columns,
+            frequency=metadata.frequency,
             status="uploaded",
-            created_at=InMemoryStore.now(),
+            schema_snapshot={
+                "filename": filename,
+                "content_type": file.content_type,
+            },
+            created_by=audit.user_id if audit else None,
         )
-        return await InMemoryStore.add_dataset(dataset)
+        session.add(version)
+        await session.flush()
 
-    async def get_dataset(self, dataset_id: int) -> DatasetRead | None:
-        return await InMemoryStore.get_dataset(dataset_id)
+        output_dir = settings.raw_data_root / str(dataset.id) / str(version.version_no)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        raw_file_path = output_dir / filename
+        size = await self._save_upload_file(file=file, output_path=raw_file_path)
+
+        version.raw_file_uri = str(raw_file_path)
+        version.schema_snapshot = {
+            **(version.schema_snapshot or {}),
+            "size_bytes": size,
+            "time_column": metadata.time_column,
+            "target_columns": metadata.target_columns,
+            "frequency": metadata.frequency,
+        }
+        dataset.current_version_id = version.id
+
+        if audit is not None:
+            self._append_audit_log(
+                session,
+                audit=audit,
+                action="upload_dataset",
+                resource_type="dataset_version",
+                resource_id=str(version.id),
+                details={
+                    "dataset_id": dataset.id,
+                    "dataset_version_id": version.id,
+                    "name": metadata.name,
+                    "file_name": filename,
+                    "size_bytes": size,
+                },
+            )
+
+        await session.commit()
+        await session.refresh(version)
+        return version
+
+    async def list_datasets(
+        self,
+        session: AsyncSession,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        keyword: str | None = None,
+        status: str | None = None,
+    ) -> PaginatedResponse[DatasetListItem]:
+        base_stmt: Select[tuple[Dataset]] = select(Dataset)
+        count_stmt = select(func.count(Dataset.id))
+
+        filters = []
+        if keyword:
+            pattern = f"%{keyword.strip()}%"
+            filters.append(or_(Dataset.name.ilike(pattern), Dataset.description.ilike(pattern)))
+        if status:
+            filters.append(Dataset.status == status)
+        if filters:
+            base_stmt = base_stmt.where(*filters)
+            count_stmt = count_stmt.where(*filters)
+
+        total = (await session.execute(count_stmt)).scalar_one()
+        offset = (page - 1) * page_size
+        rows = await session.execute(
+            base_stmt.order_by(Dataset.created_at.desc()).offset(offset).limit(page_size)
+        )
+        items = [self._to_dataset_list_item(item) for item in rows.scalars().all()]
+        return PaginatedResponse[DatasetListItem](items=items, page=page, page_size=page_size, total=total)
+
+    async def get_dataset(self, session: AsyncSession | int, dataset_id: int | None = None) -> DatasetRead | None:
+        # Backward-compatible call style: get_dataset(dataset_id)
+        if isinstance(session, int) and dataset_id is None:
+            lookup_id = session
+            async with AsyncSessionLocal() as standalone_session:
+                try:
+                    return await self.get_dataset(standalone_session, lookup_id)
+                except BusinessException:
+                    return None
+
+        if dataset_id is None:
+            raise ValueError("dataset_id is required")
+        assert not isinstance(session, int)
+        row = await session.execute(
+            select(Dataset)
+            .options(selectinload(Dataset.versions))
+            .where(Dataset.id == dataset_id)
+        )
+        dataset = row.scalar_one_or_none()
+        if dataset is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"dataset {dataset_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+
+        versions = sorted(dataset.versions, key=lambda item: item.version_no, reverse=True)
+        return DatasetRead(
+            id=dataset.id,
+            name=dataset.name,
+            description=dataset.description,
+            status=dataset.status,
+            owner_id=dataset.owner_id,
+            current_version_id=dataset.current_version_id,
+            created_at=dataset.created_at,
+            updated_at=dataset.updated_at,
+            versions=[self._to_dataset_version_read(item) for item in versions],
+        )
+
+    async def get_preview(
+        self,
+        session: AsyncSession,
+        dataset_id: int,
+        *,
+        rows: int = 100,
+    ) -> DatasetPreviewResponse:
+        row = await session.execute(
+            select(Dataset)
+            .options(selectinload(Dataset.current_version), selectinload(Dataset.versions))
+            .where(Dataset.id == dataset_id)
+        )
+        dataset = row.scalar_one_or_none()
+        if dataset is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"dataset {dataset_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+        version = dataset.current_version
+        if version is None and dataset.versions:
+            version = max(dataset.versions, key=lambda item: item.version_no)
+        if version is None or not version.raw_file_uri:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message="dataset file does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+                details={"dataset_id": dataset_id},
+            )
+
+        frame = self._read_frame(Path(version.raw_file_uri))
+        preview = frame.head(rows).copy()
+        preview = preview.where(pd.notnull(preview), None)
+        records = preview.to_dict(orient="records")
+        return DatasetPreviewResponse(
+            dataset_id=dataset.id,
+            dataset_version_id=version.id,
+            columns=frame.columns.tolist(),
+            rows=records,
+            preview_count=len(records),
+            row_count=int(len(frame)),
+        )
+
+    async def get_dataset_version(self, session: AsyncSession, version_id: int) -> DatasetVersionRead:
+        version = await session.get(DatasetVersion, version_id)
+        if version is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"dataset version {version_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+        return self._to_dataset_version_read(version)
+
+    async def trigger_preprocess(
+        self,
+        session: AsyncSession,
+        *,
+        version_id: int,
+        config: PreprocessConfigRequest,
+        audit: AuditContext | None = None,
+    ) -> PreprocessTaskResponse:
+        version = await session.get(DatasetVersion, version_id)
+        if version is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"dataset version {version_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+
+        task_run = TaskRun(
+            task_type="preprocess",
+            business_type="dataset_version",
+            business_id=version_id,
+            queue_name=settings.celery_preprocess_queue,
+            status="created",
+            progress=0.0,
+            input_snapshot=config.model_dump(),
+            requested_by=audit.user_id if audit else None,
+        )
+        session.add(task_run)
+        await session.flush()
+
+        preprocess_job = PreprocessJob(
+            dataset_version_id=version_id,
+            task_run_id=task_run.id,
+            config_snapshot=config.model_dump(),
+            status="created",
+        )
+        session.add(preprocess_job)
+
+        version.status = "processing"
+        version.preprocess_snapshot = config.model_dump()
+
+        if audit is not None:
+            self._append_audit_log(
+                session,
+                audit=audit,
+                action="create_preprocess_task",
+                resource_type="dataset_version",
+                resource_id=str(version_id),
+                details={
+                    "dataset_version_id": version_id,
+                    "task_run_id": task_run.id,
+                    "config": config.model_dump(),
+                },
+            )
+
+        await session.commit()
+
+        try:
+            from app.tasks import preprocess_dataset
+
+            async_result = preprocess_dataset.apply_async(
+                kwargs={
+                    "task_run_id": task_run.id,
+                    "dataset_version_id": version_id,
+                    "preprocess_job_id": preprocess_job.id,
+                    "preprocessing_config": config.model_dump(),
+                },
+                queue=settings.celery_preprocess_queue,
+            )
+            task_run.celery_task_id = async_result.id
+            task_run.status = "queued"
+            preprocess_job.status = "queued"
+            await session.commit()
+        except Exception as exc:
+            task_run.status = "failed"
+            task_run.error_code = "90001"
+            task_run.error_message = str(exc)
+            preprocess_job.status = "failed"
+            version.status = "failed"
+            await session.commit()
+            raise
+
+        return PreprocessTaskResponse(task_id=task_run.id, status=task_run.status)
+
+    async def get_quality_report(
+        self,
+        session: AsyncSession,
+        *,
+        version_id: int,
+    ) -> DatasetQualityReportResponse:
+        version = await session.get(DatasetVersion, version_id)
+        if version is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"dataset version {version_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+
+        row = await session.execute(
+            select(PreprocessJob)
+            .where(PreprocessJob.dataset_version_id == version_id)
+            .order_by(PreprocessJob.created_at.desc())
+            .limit(1)
+        )
+        job = row.scalar_one_or_none()
+        if job is None or job.output_summary is None:
+            raise BusinessException(
+                code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                message=f"quality report for dataset version {version_id} does not exist",
+                status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+            )
+
+        return DatasetQualityReportResponse(
+            dataset_version_id=version_id,
+            report=job.output_summary,
+            generated_at=job.finished_at,
+        )
+
+    @staticmethod
+    async def _save_upload_file(file: UploadFile, output_path: Path) -> int:
+        written = 0
+        with output_path.open("wb") as target:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > MAX_UPLOAD_BYTES:
+                    target.close()
+                    output_path.unlink(missing_ok=True)
+                    raise BusinessException(
+                        code=ERROR_CODES["VALIDATION_ERROR"].code,
+                        message="file size exceeds 1GB limit",
+                        status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+                    )
+                target.write(chunk)
+        await file.seek(0)
+        return written
+
+    @staticmethod
+    def _read_frame(path: Path) -> pd.DataFrame:
+        suffix = path.suffix.lower()
+        try:
+            if suffix == ".csv":
+                return pd.read_csv(path)
+            if suffix in {".xlsx", ".xls"}:
+                return pd.read_excel(path)
+        except Exception as exc:
+            raise BusinessException(
+                code=ERROR_CODES["INTERNAL_ERROR"].code,
+                message=f"failed to parse dataset file: {path.name}",
+                status_code=ERROR_CODES["INTERNAL_ERROR"].http_status,
+            ) from exc
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="unsupported dataset file extension",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+        )
+
+    @staticmethod
+    def _append_audit_log(
+        session: AsyncSession,
+        *,
+        audit: AuditContext,
+        action: str,
+        resource_type: str,
+        resource_id: str | None,
+        details: dict[str, Any] | None,
+    ) -> None:
+        safe_details = None
+        if details is not None:
+            safe_details = json.loads(json.dumps(details, default=str))
+        session.add(
+            AuditLog(
+                user_id=audit.user_id,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                request_id=audit.request_id,
+                ip_address=audit.ip_address,
+                user_agent=audit.user_agent,
+                details=safe_details,
+            )
+        )
+
+    @staticmethod
+    def _to_dataset_list_item(dataset: Dataset) -> DatasetListItem:
+        return DatasetListItem(
+            id=dataset.id,
+            name=dataset.name,
+            description=dataset.description,
+            status=dataset.status,
+            owner_id=dataset.owner_id,
+            current_version_id=dataset.current_version_id,
+            created_at=dataset.created_at,
+            updated_at=dataset.updated_at,
+        )
+
+    def _to_dataset_version_read(self, version: DatasetVersion) -> DatasetVersionRead:
+        return DatasetVersionRead(
+            id=version.id,
+            dataset_id=version.dataset_id,
+            version_no=version.version_no,
+            source_type=version.source_type,
+            raw_file_uri=version.raw_file_uri,
+            processed_file_uri=version.processed_file_uri,
+            time_column=version.time_column,
+            target_columns=list(version.target_columns),
+            feature_columns=list(version.feature_columns) if version.feature_columns else None,
+            frequency=version.frequency,
+            row_count=version.row_count,
+            status=version.status,
+            schema_snapshot=version.schema_snapshot or {},
+            preprocess_snapshot=version.preprocess_snapshot,
+            created_by=version.created_by,
+            created_at=version.created_at,
+            updated_at=version.updated_at,
+        )
