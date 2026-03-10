@@ -6,8 +6,13 @@ export const routes = [
   {
     path: '/',
     component: AppLayout,
-    redirect: '/datasets',
     children: [
+      {
+        path: '',
+        name: 'dashboard',
+        component: () => import('@/pages/MonitoringDashboardPage.vue'),
+        meta: { title: '系统仪表盘' }
+      },
       {
         path: '/datasets',
         name: 'datasets',
@@ -28,9 +33,13 @@ export const routes = [
       },
       {
         path: '/monitoring',
-        name: 'monitoring',
-        component: () => import('@/pages/MonitoringDashboardPage.vue'),
-        meta: { title: '实时监控面板' }
+        redirect: '/'
+      },
+      {
+        path: '/tasks',
+        name: 'tasks',
+        component: () => import('@/pages/TaskCenterPage.vue'),
+        meta: { title: '任务中心' }
       }
     ]
   }

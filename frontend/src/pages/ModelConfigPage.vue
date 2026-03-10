@@ -1,107 +1,113 @@
 <template>
   <div class="page-grid page-grid--two-columns">
-    <SectionCard eyebrow="Catalog" title="模型模板">
-      <template #extra>
-        <el-button text @click="refresh">刷新</el-button>
-      </template>
-
-      <el-row :gutter="16">
-        <el-col v-for="item in modelStore.catalog" :key="item.key" :xs="24" :sm="12">
-          <div class="catalog-card" @click="applyTemplate(item)">
+    <SectionCard eyebrow="Model Types" title="模型类型选择">
+      <el-row :gutter="12">
+        <el-col v-for="item in modelTypes" :key="item.model_type" :xs="24" :sm="12">
+          <div
+            class="catalog-card"
+            :class="{ 'catalog-card--active': selectedModelType === item.model_type }"
+            @click="selectModelType(item.model_type)"
+          >
             <div class="catalog-card__header">
-              <h4>{{ item.name }}</h4>
-              <el-tag>{{ item.key }}</el-tag>
+              <h4>{{ item.name ?? item.model_type }}</h4>
+              <el-tag>{{ item.model_type }}</el-tag>
             </div>
-            <p>{{ item.description }}</p>
-            <pre>{{ stringifyConfig(item.default_train_config) }}</pre>
+            <p>{{ item.description ?? '暂无说明' }}</p>
+            <pre>{{ stringifyConfig(item.default_train_config ?? {}) }}</pre>
           </div>
         </el-col>
       </el-row>
     </SectionCard>
 
-    <SectionCard eyebrow="Registry" title="模型注册与训练">
+    <SectionCard eyebrow="Training" title="训练配置与任务列表">
       <template #extra>
-        <el-tag :type="modelStore.usingMock ? 'warning' : 'success'">
-          {{ modelStore.usingMock ? 'Mock 数据' : 'API 数据' }}
-        </el-tag>
+        <el-button text @click="loadTrainingData">刷新</el-button>
       </template>
 
-      <el-form label-position="top" :model="form" class="stack-form">
+      <el-form label-position="top" :model="trainForm" class="stack-form">
         <div class="form-row">
-          <el-form-item label="模型名称">
-            <el-input v-model="form.modelName" placeholder="例如：华东负荷日内预测" />
+          <el-form-item label="数据集版本 ID">
+            <el-input-number v-model="trainForm.dataset_version_id" :min="1" controls-position="right" />
           </el-form-item>
-          <el-form-item label="版本号">
-            <el-input v-model="form.versionNo" placeholder="v1.0.0" />
-          </el-form-item>
-        </div>
-        <div class="form-row">
           <el-form-item label="模型类型">
-            <el-select v-model="form.modelType" placeholder="选择模型">
-              <el-option
-                v-for="item in modelStore.catalog"
-                :key="item.key"
-                :label="item.name"
-                :value="item.key"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="训练数据集">
-            <el-select v-model="form.datasetId" placeholder="选择数据集">
-              <el-option
-                v-for="dataset in datasetStore.latestDatasets"
-                :key="dataset.id"
-                :label="dataset.name"
-                :value="dataset.id"
-              />
-            </el-select>
+            <el-input :model-value="selectedModelType" disabled />
           </el-form-item>
         </div>
 
-        <el-form-item label="训练配置 JSON">
-          <el-input v-model="form.trainConfigText" type="textarea" :rows="10" />
+        <el-form-item label="训练参数 JSON">
+          <el-input v-model="trainConfigText" type="textarea" :rows="9" />
         </el-form-item>
 
-        <el-space>
-          <el-button type="primary" :loading="modelStore.loading" @click="handleCreateModel">注册模型</el-button>
-          <el-button :disabled="!selectedModelId || !form.datasetId" @click="handleTrain">创建训练任务</el-button>
-        </el-space>
+        <div class="form-row">
+          <el-form-item label="运行设备">
+            <el-input v-model="runtime.device" placeholder="cuda:0 或 cpu" />
+          </el-form-item>
+          <el-form-item label="workers">
+            <el-input-number v-model="runtime.num_workers" :min="0" :max="16" />
+          </el-form-item>
+        </div>
+
+        <el-button type="primary" :loading="creating" @click="submitTrainingJob">创建训练任务</el-button>
       </el-form>
 
       <el-divider />
 
-      <el-table :data="modelStore.models" stripe>
-        <el-table-column prop="model_name" label="模型名称" min-width="200" />
-        <el-table-column prop="model_type" label="类型" width="120" />
-        <el-table-column prop="version_no" label="版本" width="120" />
-        <el-table-column prop="status" label="状态" width="120" />
+      <el-table v-loading="loadingJobs" :data="trainingJobs" stripe @row-click="handleSelectJob">
+        <el-table-column prop="task_id" label="Task ID" min-width="220" />
+        <el-table-column prop="model_type" label="模型类型" width="140" />
+        <el-table-column prop="status" label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.status)">{{ row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="progress" label="进度" min-width="180">
+          <template #default="{ row }">
+            <el-progress :percentage="normalizeProgress(row.progress)" />
+          </template>
+        </el-table-column>
         <el-table-column prop="created_at" label="创建时间" min-width="180">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
         </el-table-column>
       </el-table>
     </SectionCard>
+
+    <SectionCard eyebrow="Loss" title="训练结果曲线">
+      <template #extra>
+        <span class="muted-text">点击上表行可切换任务</span>
+      </template>
+      <LossCurveChart :losses="selectedLosses" />
+    </SectionCard>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import SectionCard from '@/components/SectionCard.vue'
-import { useDatasetStore } from '@/stores/datasets'
-import { useModelStore } from '@/stores/models'
-import type { ModelCatalogItem } from '@/types/api'
-import type { ModelFormState } from '@/types/forms'
+import LossCurveChart from '@/components/LossCurveChart.vue'
+import { createTrainingJob, getModelTypes, listTrainingJobs } from '@/api/models'
+import type { ModelTypeItem, TrainingJobItem } from '@/types/api'
 
-const modelStore = useModelStore()
-const datasetStore = useDatasetStore()
+const modelTypes = ref<ModelTypeItem[]>([])
+const selectedModelType = ref('')
+const trainingJobs = ref<TrainingJobItem[]>([])
+const selectedJobTaskId = ref('')
 
-const form = reactive<ModelFormState>({
-  modelName: '',
-  modelType: '',
-  versionNo: 'v1.0.0',
-  datasetId: null,
-  trainConfigText: JSON.stringify(
+const loadingJobs = ref(false)
+const creating = ref(false)
+
+const trainForm = reactive({
+  dataset_version_id: 1
+})
+
+const runtime = reactive({
+  device: 'cuda:0',
+  num_workers: 4
+})
+
+const trainConfigText = ref(
+  JSON.stringify(
     {
       seq_len: 96,
       label_len: 48,
@@ -113,77 +119,108 @@ const form = reactive<ModelFormState>({
     null,
     2
   )
+)
+
+const selectedLosses = computed(() => {
+  const current = trainingJobs.value.find((item) => item.task_id === selectedJobTaskId.value)
+  if (!current?.loss_curve || current.loss_curve.length === 0) {
+    return []
+  }
+  return current.loss_curve
 })
 
-const selectedModelId = computed(() => modelStore.models[0]?.id ?? null)
-
-function stringifyConfig(config: Record<string, string | number>) {
+function stringifyConfig(config: Record<string, string | number | boolean>) {
   return JSON.stringify(config, null, 2)
 }
 
-function formatDate(value: string) {
+function selectModelType(modelType: string) {
+  selectedModelType.value = modelType
+  const target = modelTypes.value.find((item) => item.model_type === modelType)
+  if (target?.default_train_config) {
+    trainConfigText.value = stringifyConfig(target.default_train_config)
+  }
+}
+
+function statusType(status: string) {
+  if (status === 'completed') return 'success'
+  if (status === 'running') return 'warning'
+  if (status === 'failed') return 'danger'
+  return 'info'
+}
+
+function normalizeProgress(progress?: number) {
+  if (!progress || Number.isNaN(progress)) {
+    return 0
+  }
+  return Math.max(0, Math.min(100, Math.round(progress)))
+}
+
+function formatDate(value?: string) {
+  if (!value) {
+    return '--'
+  }
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
 
-function applyTemplate(item: ModelCatalogItem) {
-  form.modelType = item.key
-  form.trainConfigText = stringifyConfig(item.default_train_config)
-  if (!form.modelName) {
-    form.modelName = `${item.name} 业务模型`
-  }
+function handleSelectJob(row: TrainingJobItem) {
+  selectedJobTaskId.value = row.task_id
 }
 
-async function refresh() {
-  await Promise.all([modelStore.fetchCatalog(), modelStore.fetchModels(), datasetStore.fetchDatasets()])
-}
-
-async function handleCreateModel() {
-  if (!form.modelName.trim() || !form.modelType.trim()) {
-    ElMessage.warning('请填写模型名称并选择模型类型')
-    return
-  }
-
-  let trainConfig: Record<string, string | number>
+async function loadTrainingData() {
+  loadingJobs.value = true
   try {
-    trainConfig = JSON.parse(form.trainConfigText) as Record<string, string | number>
-  } catch {
-    ElMessage.error('训练配置必须是合法 JSON')
-    return
-  }
+    const [typesResp, jobsResp] = await Promise.all([
+      getModelTypes(),
+      listTrainingJobs({ page: 1, page_size: 20, sort_by: 'created_at', sort_order: 'desc' })
+    ])
 
-  await modelStore.addModel({
-    model_name: form.modelName.trim(),
-    model_type: form.modelType,
-    version_no: form.versionNo.trim(),
-    train_config: trainConfig
-  })
-  ElMessage.success('模型已注册')
+    modelTypes.value = typesResp
+    if (!selectedModelType.value && modelTypes.value.length > 0) {
+      selectModelType(modelTypes.value[0].model_type)
+    }
+
+    trainingJobs.value = jobsResp.items
+    if (!selectedJobTaskId.value && trainingJobs.value.length > 0) {
+      selectedJobTaskId.value = trainingJobs.value[0].task_id
+    }
+  } finally {
+    loadingJobs.value = false
+  }
 }
 
-async function handleTrain() {
-  if (!selectedModelId.value || !form.datasetId) {
-    ElMessage.warning('请先注册模型并选择数据集')
+async function submitTrainingJob() {
+  if (!selectedModelType.value) {
+    ElMessage.warning('请先选择模型类型')
     return
   }
 
-  let trainConfig: Record<string, string | number>
+  let parsedTrainConfig: Record<string, string | number | boolean>
   try {
-    trainConfig = JSON.parse(form.trainConfigText) as Record<string, string | number>
+    parsedTrainConfig = JSON.parse(trainConfigText.value) as Record<string, string | number | boolean>
   } catch {
-    ElMessage.error('训练配置必须是合法 JSON')
+    ElMessage.error('训练参数 JSON 格式错误')
     return
   }
 
-  const result = await modelStore.submitTraining({
-    model_id: selectedModelId.value,
-    dataset_id: form.datasetId,
-    train_config: trainConfig
-  })
-
-  ElMessage.success(`训练任务已提交: ${result.task_id}`)
+  creating.value = true
+  try {
+    const result = await createTrainingJob({
+      dataset_version_id: trainForm.dataset_version_id,
+      model_type: selectedModelType.value,
+      train_config: parsedTrainConfig,
+      runtime_config: {
+        device: runtime.device,
+        num_workers: runtime.num_workers
+      }
+    })
+    ElMessage.success(`训练任务已创建：${result.task_id}`)
+    await loadTrainingData()
+  } finally {
+    creating.value = false
+  }
 }
 
 onMounted(() => {
-  void refresh()
+  void loadTrainingData()
 })
 </script>

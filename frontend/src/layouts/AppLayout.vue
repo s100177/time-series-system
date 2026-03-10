@@ -8,6 +8,10 @@
       </div>
 
       <el-menu :default-active="activePath" class="nav-menu" router>
+        <el-menu-item index="/">
+          <el-icon><DataBoard /></el-icon>
+          <span>系统仪表盘</span>
+        </el-menu-item>
         <el-menu-item index="/datasets">
           <el-icon><UploadFilled /></el-icon>
           <span>数据管理</span>
@@ -20,9 +24,9 @@
           <el-icon><TrendCharts /></el-icon>
           <span>预测可视化</span>
         </el-menu-item>
-        <el-menu-item index="/monitoring">
-          <el-icon><Monitor /></el-icon>
-          <span>实时监控</span>
+        <el-menu-item index="/tasks">
+          <el-icon><Operation /></el-icon>
+          <span>任务中心</span>
         </el-menu-item>
       </el-menu>
     </el-aside>
@@ -36,7 +40,7 @@
 
         <div class="header-actions">
           <el-tag type="success" effect="dark">Vue 3 + Element Plus + ECharts</el-tag>
-          <el-button text @click="handleRefresh">刷新令牌</el-button>
+          <el-button text :loading="sessionStore.loading" @click="handleRefresh">刷新令牌</el-button>
         </div>
       </el-header>
 
@@ -61,8 +65,12 @@ const activePath = computed(() => route.path)
 const title = computed(() => String(route.meta.title ?? '时序预测系统'))
 
 async function handleRefresh() {
-  await sessionStore.ensureToken()
-  ElMessage.success('鉴权令牌已刷新')
+  const token = await sessionStore.ensureToken()
+  if (token) {
+    ElMessage.success('鉴权令牌已刷新')
+  } else {
+    ElMessage.info('当前未登录，未获取到刷新令牌')
+  }
 }
 
 onMounted(() => {

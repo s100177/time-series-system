@@ -1,119 +1,213 @@
 <template>
   <div class="page-grid">
-    <SectionCard eyebrow="Realtime" title="实时预测请求">
-      <template #extra>
-        <el-tag :type="predictionStore.usingMock ? 'warning' : 'success'">
-          {{ predictionStore.usingMock ? 'Mock 曲线' : 'API 驱动' }}
-        </el-tag>
-      </template>
-
-      <el-form label-position="top" :model="form" class="stack-form">
-        <div class="form-row">
+    <SectionCard eyebrow="Realtime" title="实时预测">
+      <el-form label-position="top" class="stack-form">
+        <div class="form-row form-row--three">
           <el-form-item label="模型版本">
-            <el-select v-model="form.modelId" placeholder="选择模型">
+            <el-select v-model="form.modelVersionId" placeholder="选择模型版本">
               <el-option
-                v-for="item in modelStore.modelOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="关联数据集">
-            <el-select v-model="form.datasetId" clearable placeholder="可选">
-              <el-option
-                v-for="dataset in datasetStore.latestDatasets"
-                :key="dataset.id"
-                :label="dataset.name"
-                :value="dataset.id"
+                v-for="item in modelVersions"
+                :key="String(item.version_id ?? item.id)"
+                :label="`${item.model_type} ${item.version_no ?? ''}`"
+                :value="Number(item.version_id ?? item.id)"
               />
             </el-select>
           </el-form-item>
           <el-form-item label="预测步长">
-            <el-input-number v-model="form.horizon" :min="1" :max="168" />
+            <el-input-number v-model="form.horizon" :min="1" :max="336" />
+          </el-form-item>
+          <el-form-item label="目标字段">
+            <el-select v-model="form.targetKey" placeholder="选择字段">
+              <el-option v-for="field in valueFields" :key="field" :label="field" :value="field" />
+            </el-select>
           </el-form-item>
         </div>
 
-        <el-form-item label="输入序列 JSON">
-          <el-input v-model="form.seriesText" type="textarea" :rows="10" />
+        <el-form-item label="输入数据 (CSV)">
+          <el-input
+            v-model="form.csvText"
+            type="textarea"
+            :rows="10"
+            placeholder="ts,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2"
+          />
+        </el-form-item>
+
+        <el-form-item label="上传 CSV 文件">
+          <el-upload :auto-upload="false" :limit="1" :on-change="handleCsvUpload">
+            <el-button>选择文件</el-button>
+          </el-upload>
         </el-form-item>
 
         <el-space>
-          <el-button type="primary" :loading="predictionStore.loading" @click="handlePredict">提交预测</el-button>
-          <span v-if="predictionStore.latestTask" class="muted-text">
-            最近任务：{{ predictionStore.latestTask.task_id }} / {{ predictionStore.latestTask.status }}
-          </span>
+          <el-button type="primary" :loading="predicting" @click="submitRealtime">开始预测</el-button>
+          <el-button :disabled="predictionPoints.length === 0" @click="exportPrediction">导出结果</el-button>
         </el-space>
       </el-form>
     </SectionCard>
 
-    <SectionCard eyebrow="Visualization" title="预测结果时序图">
-      <TimeSeriesChart
-        :history="predictionStore.chartData.history"
-        :forecast="predictionStore.chartData.forecast"
-      />
+    <SectionCard eyebrow="Visualization" title="真实值 vs 预测值">
+      <TimeSeriesChart :history="historySeries" :predictions="predictionPoints" :target-key="form.targetKey" />
     </SectionCard>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import type { UploadFile } from 'element-plus'
 
 import SectionCard from '@/components/SectionCard.vue'
 import TimeSeriesChart from '@/components/TimeSeriesChart.vue'
-import { useDatasetStore } from '@/stores/datasets'
-import { useModelStore } from '@/stores/models'
-import { usePredictionStore } from '@/stores/predictions'
-import { mockPredictionSeries } from '@/utils/mock-data'
-import type { PredictionPoint } from '@/types/api'
-import type { PredictionFormState } from '@/types/forms'
+import { listModelVersions } from '@/api/models'
+import { realtime } from '@/api/predictions'
+import type { ModelVersionItem, RealtimePredictionPoint, RealtimeSeriesPoint } from '@/types/api'
 
-const modelStore = useModelStore()
-const datasetStore = useDatasetStore()
-const predictionStore = usePredictionStore()
+const modelVersions = ref<ModelVersionItem[]>([])
+const predicting = ref(false)
 
-const defaultSeries = mockPredictionSeries().history.map((item) => ({
-  ts: item.ts,
-  values: {
-    load: item.values.actual ?? 0
-  }
-}))
+const historySeries = ref<RealtimeSeriesPoint[]>([])
+const predictionPoints = ref<RealtimePredictionPoint[]>([])
+const valueFields = ref<string[]>(['load'])
 
-const form = reactive<PredictionFormState>({
-  modelId: null,
-  datasetId: null,
+const form = reactive({
+  modelVersionId: 0,
   horizon: 24,
-  seriesText: JSON.stringify(defaultSeries, null, 2)
+  targetKey: 'load',
+  csvText: 'ts,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2\n2026-03-10T01:00:00Z,228.9,17.8'
 })
 
-async function handlePredict() {
-  if (!form.modelId) {
-    ElMessage.warning('请选择模型')
-    return
+const parsedSeries = computed(() => parseCsvSeries(form.csvText))
+
+function parseCsvSeries(csvText: string) {
+  const lines = csvText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  if (lines.length < 2) {
+    return { series: [] as RealtimeSeriesPoint[], fields: [] as string[] }
   }
 
-  let series: PredictionPoint[]
-  try {
-    series = JSON.parse(form.seriesText) as PredictionPoint[]
-  } catch {
-    ElMessage.error('输入序列必须是合法 JSON')
-    return
+  const headers = lines[0].split(',').map((item) => item.trim())
+  const tsIndex = headers.findIndex((item) => item.toLowerCase() === 'ts')
+  if (tsIndex < 0) {
+    return { series: [] as RealtimeSeriesPoint[], fields: [] as string[] }
   }
 
-  const result = await predictionStore.submitPrediction({
-    model_id: form.modelId,
-    dataset_id: form.datasetId ?? undefined,
-    series,
-    predict_config: {
-      horizon: form.horizon
+  const fields = headers.filter((header) => header !== headers[tsIndex])
+  const series: RealtimeSeriesPoint[] = []
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const columns = lines[i].split(',').map((item) => item.trim())
+    if (columns.length !== headers.length) {
+      continue
     }
-  })
 
-  ElMessage.success(`预测任务已提交: ${result.task_id}`)
+    const ts = columns[tsIndex]
+    const values: Record<string, number> = {}
+
+    headers.forEach((header, idx) => {
+      if (idx === tsIndex) {
+        return
+      }
+
+      const value = Number(columns[idx])
+      if (!Number.isNaN(value)) {
+        values[header] = value
+      }
+    })
+
+    if (Object.keys(values).length > 0) {
+      series.push({ ts, values })
+    }
+  }
+
+  return { series, fields }
+}
+
+async function loadModelVersions() {
+  const response = await listModelVersions({ page: 1, page_size: 100, sort_by: 'created_at', sort_order: 'desc' })
+  modelVersions.value = response.items
+  const firstVersion = response.items[0]
+  if (firstVersion && !form.modelVersionId) {
+    form.modelVersionId = Number(firstVersion.version_id ?? firstVersion.id ?? 0)
+  }
+}
+
+async function submitRealtime() {
+  if (!form.modelVersionId) {
+    ElMessage.warning('请选择模型版本')
+    return
+  }
+
+  const { series, fields } = parsedSeries.value
+  if (series.length === 0) {
+    ElMessage.warning('请输入合法 CSV 数据，且必须包含 ts 列')
+    return
+  }
+
+  if (fields.length > 0) {
+    valueFields.value = fields
+    if (!fields.includes(form.targetKey)) {
+      form.targetKey = fields[0]
+    }
+  }
+
+  predicting.value = true
+  try {
+    const result = await realtime({
+      model_version_id: form.modelVersionId,
+      series,
+      predict_config: {
+        horizon: form.horizon
+      }
+    })
+
+    historySeries.value = series
+    predictionPoints.value = result.prediction_points
+    ElMessage.success(`预测完成，共返回 ${result.prediction_points.length} 个点位`)
+  } finally {
+    predicting.value = false
+  }
+}
+
+async function handleCsvUpload(file: UploadFile) {
+  const raw = file.raw
+  if (!raw) {
+    return
+  }
+
+  const text = await raw.text()
+  form.csvText = text
+}
+
+function exportPrediction() {
+  if (predictionPoints.value.length === 0) {
+    return
+  }
+
+  const header = 'ts,value\n'
+  const rows = predictionPoints.value.map((item) => `${item.ts},${item.value}`).join('\n')
+  const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', `prediction-${Date.now()}.csv`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+
+  URL.revokeObjectURL(url)
 }
 
 onMounted(() => {
-  void Promise.all([modelStore.fetchModels(), datasetStore.fetchDatasets()])
+  const initial = parsedSeries.value
+  if (initial.fields.length > 0) {
+    valueFields.value = initial.fields
+    form.targetKey = initial.fields[0]
+  }
+
+  void loadModelVersions()
 })
 </script>

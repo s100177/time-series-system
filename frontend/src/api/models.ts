@@ -1,18 +1,36 @@
-import type { AppResponse, Model, ModelCatalogItem, ModelCreatePayload } from '@/types/api'
+import type {
+  AppResponse,
+  CreateTrainingJobPayload,
+  ListQuery,
+  ModelTypeItem,
+  ModelVersionItem,
+  PaginatedResponse,
+  TrainingJobItem,
+  TrainingJobResult
+} from '@/types/api'
 
 import { http } from './http'
 
-export async function listModels(): Promise<Model[]> {
-  const response = await http.get<AppResponse<Model[]>>('/models')
+export async function getModelTypes(): Promise<ModelTypeItem[]> {
+  const response = await http.get<AppResponse<ModelTypeItem[]>>('/models')
   return response.data.data
 }
 
-export async function listModelCatalog(): Promise<ModelCatalogItem[]> {
-  const response = await http.get<AppResponse<ModelCatalogItem[]>>('/models/catalog')
+export async function createTrainingJob(payload: CreateTrainingJobPayload): Promise<TrainingJobResult> {
+  const response = await http.post<AppResponse<TrainingJobResult>>('/training-jobs', payload)
   return response.data.data
 }
 
-export async function createModel(payload: ModelCreatePayload): Promise<Model> {
-  const response = await http.post<AppResponse<Model>>('/models', payload)
+export async function listTrainingJobs(query: ListQuery = {}): Promise<PaginatedResponse<TrainingJobItem>> {
+  const response = await http.get<AppResponse<PaginatedResponse<TrainingJobItem>>>('/training-jobs', {
+    params: query
+  })
+  return response.data.data
+}
+
+export async function listModelVersions(query: ListQuery = {}): Promise<PaginatedResponse<ModelVersionItem>> {
+  const response = await http.get<AppResponse<PaginatedResponse<ModelVersionItem>>>('/model-versions', {
+    params: query
+  })
   return response.data.data
 }

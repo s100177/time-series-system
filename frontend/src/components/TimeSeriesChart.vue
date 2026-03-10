@@ -6,11 +6,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 
-import type { PredictionPoint } from '@/types/api'
+import type { RealtimePredictionPoint, RealtimeSeriesPoint } from '@/types/api'
 
 const props = defineProps<{
-  history: PredictionPoint[]
-  forecast: PredictionPoint[]
+  history: RealtimeSeriesPoint[]
+  predictions: RealtimePredictionPoint[]
+  targetKey: string
 }>()
 
 const chartRef = ref<HTMLDivElement | null>(null)
@@ -18,8 +19,8 @@ let chartInstance: echarts.ECharts | null = null
 
 const option = computed<echarts.EChartsOption>(() => {
   const historyXAxis = props.history.map((item) => item.ts)
-  const forecastXAxis = props.forecast.map((item) => item.ts)
-  const categories = [...historyXAxis, ...forecastXAxis]
+  const predictionXAxis = props.predictions.map((item) => item.ts)
+  const categories = [...historyXAxis, ...predictionXAxis]
 
   return {
     tooltip: {
@@ -28,11 +29,15 @@ const option = computed<echarts.EChartsOption>(() => {
     legend: {
       top: 0
     },
+    dataZoom: [
+      { type: 'inside', start: 0, end: 100 },
+      { start: 0, end: 100 }
+    ],
     grid: {
       left: 16,
       right: 16,
       top: 48,
-      bottom: 16,
+      bottom: 56,
       containLabel: true
     },
     xAxis: {
@@ -53,12 +58,12 @@ const option = computed<echarts.EChartsOption>(() => {
     },
     series: [
       {
-        name: '历史值',
+        name: '真实值',
         type: 'line',
         smooth: true,
         data: [
-          ...props.history.map((item) => item.values.actual ?? Object.values(item.values)[0]),
-          ...forecastXAxis.map(() => null)
+          ...props.history.map((item) => item.values[props.targetKey] ?? Object.values(item.values)[0] ?? null),
+          ...predictionXAxis.map(() => null)
         ],
         lineStyle: {
           width: 3,
@@ -72,43 +77,13 @@ const option = computed<echarts.EChartsOption>(() => {
         name: '预测值',
         type: 'line',
         smooth: true,
-        data: [
-          ...historyXAxis.map(() => null),
-          ...props.forecast.map((item) => item.values.forecast ?? Object.values(item.values)[0])
-        ],
+        data: [...historyXAxis.map(() => null), ...props.predictions.map((item) => item.value)],
         lineStyle: {
           width: 3,
           color: '#f77f00'
         },
         itemStyle: {
           color: '#f77f00'
-        }
-      },
-      {
-        name: '上界',
-        type: 'line',
-        smooth: true,
-        symbol: 'none',
-        data: [...historyXAxis.map(() => null), ...props.forecast.map((item) => item.values.upper ?? null)],
-        lineStyle: {
-          width: 1,
-          type: 'dashed',
-          color: '#fcbf49'
-        }
-      },
-      {
-        name: '下界',
-        type: 'line',
-        smooth: true,
-        symbol: 'none',
-        areaStyle: {
-          color: 'rgba(252, 191, 73, 0.15)'
-        },
-        data: [...historyXAxis.map(() => null), ...props.forecast.map((item) => item.values.lower ?? null)],
-        lineStyle: {
-          width: 1,
-          type: 'dashed',
-          color: '#fcbf49'
         }
       }
     ]

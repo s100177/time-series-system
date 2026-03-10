@@ -1,37 +1,18 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import { createPrediction } from '@/api/predictions'
-import type { PredictionAcceptedData, PredictionPoint, PredictionRequestPayload } from '@/types/api'
-import { mockPredictionSeries } from '@/utils/mock-data'
-
-export interface PredictionChartData {
-  history: PredictionPoint[]
-  forecast: PredictionPoint[]
-}
+import { realtime } from '@/api/predictions'
+import type { RealtimePredictPayload, RealtimePredictResult } from '@/types/api'
 
 export const usePredictionStore = defineStore('predictions', () => {
   const loading = ref(false)
-  const latestTask = ref<PredictionAcceptedData | null>(null)
-  const chartData = ref<PredictionChartData>(mockPredictionSeries())
-  const usingMock = ref(true)
+  const latestResult = ref<RealtimePredictResult | null>(null)
 
-  async function submitPrediction(payload: PredictionRequestPayload) {
+  async function submitPrediction(payload: RealtimePredictPayload) {
     loading.value = true
     try {
-      latestTask.value = await createPrediction(payload)
-      chartData.value = mockPredictionSeries()
-      usingMock.value = false
-      return latestTask.value
-    } catch {
-      latestTask.value = {
-        task_id: `predict_${Date.now()}`,
-        status: 'queued',
-        model_id: payload.model_id
-      }
-      chartData.value = mockPredictionSeries()
-      usingMock.value = true
-      return latestTask.value
+      latestResult.value = await realtime(payload)
+      return latestResult.value
     } finally {
       loading.value = false
     }
@@ -39,9 +20,7 @@ export const usePredictionStore = defineStore('predictions', () => {
 
   return {
     loading,
-    latestTask,
-    chartData,
-    usingMock,
+    latestResult,
     submitPrediction
   }
 })
