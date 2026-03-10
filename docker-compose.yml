@@ -34,7 +34,8 @@ services:
       - --port
       - "8000"
     volumes:
-      - app_storage:/app/storage
+      - storage:/app/storage
+      - logs:/app/storage/logs
     expose:
       - "8000"
     depends_on:
@@ -67,7 +68,8 @@ services:
       - --loglevel=INFO
       - --queues=default,preprocessing
     volumes:
-      - app_storage:/app/storage
+      - storage:/app/storage
+      - logs:/app/storage/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,7 +107,7 @@ services:
       - app_net
 
   postgres:
-    image: timescale/timescaledb:pg16
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-time_series_system}
@@ -113,10 +115,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./deploy/initdb/01-timescaledb.sql:/docker-entrypoint-initdb.d/01-timescaledb.sql:ro
+      - ./deploy/initdb/01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-time_series_system}"]
       interval: 15s
@@ -320,7 +322,8 @@ services:
       - app_net
 
 volumes:
-  app_storage:
+  storage:
+  logs:
   postgres_data:
   redis_data:
   prometheus_data:
