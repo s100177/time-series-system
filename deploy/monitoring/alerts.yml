@@ -1,0 +1,62 @@
+groups:
+  - name: app.rules
+    rules:
+      - alert: BackendUnavailable
+        expr: probe_success{instance="http://backend:8000/api/v1/healthz"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          summary: Backend health check failed
+          description: FastAPI backend has been unreachable for more than 2 minutes.
+
+      - alert: FrontendUnavailable
+        expr: probe_success{instance="http://frontend/healthz"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: frontend
+        annotations:
+          summary: Frontend health check failed
+          description: Nginx frontend has been unreachable for more than 2 minutes.
+
+      - alert: RedisDown
+        expr: up{job="redis-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: redis
+        annotations:
+          summary: Redis exporter is down
+          description: Redis exporter has stopped reporting metrics.
+
+      - alert: PostgresDown
+        expr: up{job="postgres-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: PostgreSQL exporter is down
+          description: PostgreSQL exporter has stopped reporting metrics.
+
+      - alert: HighContainerCpuUsage
+        expr: rate(container_cpu_usage_seconds_total{name=~".+"}[5m]) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          service: platform
+        annotations:
+          summary: High container CPU usage
+          description: A container has been consuming more than 80% CPU for 10 minutes.
+
+      - alert: HighHostMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: platform
+        annotations:
+          summary: High host memory usage
+          description: Host memory utilization has exceeded 90% for 10 minutes.

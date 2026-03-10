@@ -30,6 +30,7 @@
 - [API 设计规范](docs/api-design.md)
 - [数据库设计](docs/database-design.md)
 - [部署架构](docs/deployment.md)
+- [运维手册](docs/operations.md)
 
 ## 逻辑架构
 
