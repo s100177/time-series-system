@@ -8,7 +8,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage --reporter=default --reporter=junit --outputFile=reports/frontend-junit.xml",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
@@ -21,11 +23,13 @@
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",
+    "@playwright/test": "^1.52.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vue/tsconfig": "^0.7.0",
     "@vitest/coverage-v8": "^3.0.8",
     "@vue/test-utils": "^2.4.6",
     "jsdom": "^26.0.0",
+    "msw": "^2.11.0",
     "sass": "^1.86.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.1",

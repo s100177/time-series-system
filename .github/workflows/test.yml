@@ -1,0 +1,95 @@
+name: test
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+      - name: Run backend tests with coverage
+        run: pytest -m "not performance"
+      - name: Upload backend reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: backend/reports/
+
+  algorithm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: algorithm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare report directory
+        run: mkdir -p ../backend/reports
+      - name: Install algorithm dependencies
+        run: pip install -r requirements.txt
+      - name: Run algorithm tests
+        run: pytest -m "not performance" --junitxml=../backend/reports/algorithm-junit.xml
+      - name: Upload algorithm reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: algorithm-test-reports
+          path: backend/reports/algorithm-junit.xml
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frontend dependencies
+        run: npm install
+      - name: Run Vitest with coverage
+        run: npm run test:coverage
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright tests
+        run: npm run test:e2e
+      - name: Upload frontend reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-test-reports
+          path: frontend/reports/
+
+  performance:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Run API performance smoke tests
+        working-directory: backend
+        run: pytest -m performance tests/test_performance.py
+      - name: Install algorithm dependencies
+        run: pip install -r algorithm/requirements.txt
+      - name: Run inference performance smoke tests
+        working-directory: algorithm
+        run: pytest -m performance tests/test_inference_performance.py

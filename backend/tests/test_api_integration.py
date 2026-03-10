@@ -1,6 +1,8 @@
 import httpx
 import pytest
 
+from app.auth import decode_access_token
+
 
 @pytest.mark.anyio
 async def test_auth_is_required(client: httpx.AsyncClient) -> None:
@@ -12,6 +14,29 @@ async def test_auth_is_required(client: httpx.AsyncClient) -> None:
     assert payload["message"] == "missing bearer token"
     assert payload["data"] is None
     assert "request_id" in payload
+
+
+@pytest.mark.anyio
+async def test_create_token_returns_valid_jwt(client: httpx.AsyncClient) -> None:
+    response = await client.post("/api/v1/auth/token")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["data"]["token_type"] == "bearer"
+    claims = decode_access_token(payload["data"]["access_token"])
+    assert claims.sub == "api-user"
+
+
+@pytest.mark.anyio
+async def test_invalid_jwt_is_rejected(client: httpx.AsyncClient) -> None:
+    response = await client.get(
+        "/api/v1/models",
+        headers={"Authorization": "Bearer invalid.token.value"},
+    )
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["message"] in {"invalid token", "invalid token signature"}
 
 
 @pytest.mark.anyio
@@ -43,6 +68,38 @@ async def test_create_and_list_datasets(
 
 
 @pytest.mark.anyio
+async def test_dataset_pagination_returns_requested_page(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    for index in range(3):
+        response = await client.post(
+            "/api/v1/datasets",
+            headers=auth_headers,
+            json={
+                "name": f"dataset-{index}",
+                "description": f"dataset {index}",
+                "time_column": "timestamp",
+                "target_columns": ["value"],
+                "frequency": "1h",
+            },
+        )
+        assert response.status_code == 201
+
+    page_two_response = await client.get(
+        "/api/v1/datasets",
+        headers=auth_headers,
+        params={"page": 2, "page_size": 2},
+    )
+
+    assert page_two_response.status_code == 200
+    payload = page_two_response.json()["data"]
+    assert payload["page"] == 2
+    assert payload["page_size"] == 2
+    assert payload["total"] == 3
+    assert [item["name"] for item in payload["items"]] == ["dataset-2"]
+
+
+@pytest.mark.anyio
 async def test_create_and_list_models(
     client: httpx.AsyncClient, auth_headers: dict[str, str]
 ) -> None:
@@ -67,6 +124,37 @@ async def test_create_and_list_models(
     list_payload = list_response.json()
     assert len(list_payload["data"]) == 1
     assert list_payload["data"][0]["model_name"] == "load-forecast-v1"
+
+
+@pytest.mark.anyio
+async def test_model_catalog_returns_supported_models(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    response = await client.get("/api/v1/models/catalog", headers=auth_headers)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["key"] for item in payload["data"]] == ["informer", "autoformer"]
+
+
+@pytest.mark.anyio
+async def test_model_creation_rejects_unknown_model_type(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    response = await client.post(
+        "/api/v1/models",
+        headers=auth_headers,
+        json={
+            "model_name": "unknown-model",
+            "model_type": "lstm",
+            "version_no": "1.0.0",
+            "train_config": {},
+        },
+    )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["message"] == "unsupported model_type: lstm"
 
 
 @pytest.mark.anyio
@@ -130,6 +218,55 @@ async def test_train_and_predict_return_task_ids(
     predict_payload = predict_response.json()
     assert predict_payload["data"]["task_id"].startswith("predict_")
     assert predict_payload["data"]["model_id"] == model_id
+
+
+@pytest.mark.anyio
+async def test_train_rejects_missing_dataset(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    model_id = (
+        await client.post(
+            "/api/v1/models",
+            headers=auth_headers,
+            json={
+                "model_name": "train-check",
+                "model_type": "informer",
+                "version_no": "1.0.0",
+                "train_config": {},
+            },
+        )
+    ).json()["data"]["id"]
+
+    response = await client.post(
+        "/api/v1/train",
+        headers=auth_headers,
+        json={
+            "model_id": model_id,
+            "dataset_id": 999,
+            "train_config": {"epochs": 1},
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "dataset 999 does not exist"
+
+
+@pytest.mark.anyio
+async def test_predict_rejects_missing_model(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    response = await client.post(
+        "/api/v1/predict",
+        headers=auth_headers,
+        json={
+            "model_id": 999,
+            "series": [{"ts": "2026-03-10T00:00:00Z", "values": {"power": 10.5}}],
+            "predict_config": {"horizon": 2},
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "model 999 does not exist"
 
 
 @pytest.mark.anyio
