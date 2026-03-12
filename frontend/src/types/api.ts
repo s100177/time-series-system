@@ -76,6 +76,7 @@ export interface DatasetUploadPayload {
 export interface DatasetUploadResult {
   dataset_id: number
   dataset_version_id: number
+  preprocess_task_id?: number
   status: string
 }
 

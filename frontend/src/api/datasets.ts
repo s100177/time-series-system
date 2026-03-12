@@ -20,8 +20,9 @@ export async function uploadDataset(payload: DatasetUploadPayload): Promise<Data
   formData.append('name', payload.name)
   formData.append('description', payload.description ?? '')
   formData.append('time_column', payload.time_column)
-  // Backend expects target_columns as a single form string (JSON array or comma-separated text).
-  formData.append('target_columns', JSON.stringify(payload.target_columns))
+  for (const column of payload.target_columns) {
+    formData.append('target_columns', column)
+  }
   formData.append('frequency', payload.frequency)
 
   const response = await http.post<AppResponse<DatasetUploadResult>>('/datasets/upload', formData, {

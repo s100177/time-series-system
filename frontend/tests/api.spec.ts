@@ -137,7 +137,7 @@ describe('API client', () => {
     expect(uploadCall?.[0]).toBe('/datasets/upload')
     expect(uploadCall?.[1]).toBeInstanceOf(FormData)
     const payload = uploadCall?.[1] as FormData
-    expect(payload.get('target_columns')).toBe('["load","temperature"]')
+    expect(payload.getAll('target_columns')).toEqual(['load', 'temperature'])
 
     expect(getSpy.mock.calls[0]?.[0]).toBe('/datasets/1/preview')
     expect(getSpy.mock.calls[0]?.[1]).toMatchObject({ params: { rows: 50 } })
