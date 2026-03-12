@@ -96,11 +96,13 @@ class PredictionService:
                 details={"model_version_id": model_version_id},
             )
 
+        normalized_series = self._normalize_series(series)
+
         try:
             result = _get_tslib_adapter().predict(
                 model_type=model_version.model_type,
                 model_ref=model_ref,
-                input_data=series,
+                input_data=normalized_series,
                 predict_config=predict_config,
             )
         except ValueError as exc:
@@ -119,7 +121,7 @@ class PredictionService:
             ) from exc
 
         points = [
-            RealtimePredictionPoint(ts=self._parse_ts(item["ts"]), value=float(item["value"]))
+            RealtimePredictionPoint(timestamp=self._parse_ts(item["ts"]), value=float(item["value"]))
             for item in result.prediction_points
         ]
 
@@ -132,7 +134,7 @@ class PredictionService:
                 resource_id=str(model_version_id),
                 details={
                     "model_version_id": model_version_id,
-                    "input_count": len(series),
+                    "input_count": len(normalized_series),
                     "output_count": len(points),
                 },
             )
@@ -361,7 +363,7 @@ class PredictionService:
 
         samples = [
             PredictionResultSamplePoint(
-                ts=item.ts,
+                timestamp=item.ts,
                 series_key=item.series_key,
                 value=item.predicted_value,
             )
@@ -400,6 +402,20 @@ class PredictionService:
     @staticmethod
     def _parse_ts(value: str) -> datetime:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    @staticmethod
+    def _normalize_series(series: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for point in series:
+            ts_value = point.get("timestamp") or point.get("ts")
+            if ts_value is None:
+                raise BusinessException(
+                    code=ERROR_CODES["VALIDATION_ERROR"].code,
+                    message="timestamp is required for each series point",
+                    status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+                )
+            normalized.append({"ts": ts_value, "values": point.get("values") or {}})
+        return normalized
 
     @staticmethod
     def _append_audit_log(

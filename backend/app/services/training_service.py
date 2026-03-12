@@ -70,7 +70,7 @@ class TrainingService:
                 details={"dataset_version_id": payload.dataset_version_id},
             )
 
-        supported_types = {item.key for item in await self.model_service.list_supported_models()}
+        supported_types = {item.model_type for item in await self.model_service.list_supported_models()}
         if payload.model_type not in supported_types:
             raise BusinessException(
                 code=ERROR_CODES["VALIDATION_ERROR"].code,

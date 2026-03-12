@@ -89,8 +89,22 @@ async def metrics_summary(
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[dict[str, object]]:
     one_hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
     total_tasks = int((await session.execute(select(func.count(TaskRun.id)))).scalar_one())
+    task_total_today = int(
+        (await session.execute(select(func.count(TaskRun.id)).where(TaskRun.created_at >= today_start))).scalar_one()
+    )
+    succeeded_today = int(
+        (
+            await session.execute(
+                select(func.count(TaskRun.id)).where(
+                    TaskRun.created_at >= today_start,
+                    TaskRun.status == "succeeded",
+                )
+            )
+        ).scalar_one()
+    )
     queued_tasks = int((await session.execute(select(func.count(TaskRun.id)).where(TaskRun.status == "queued"))).scalar_one())
     running_tasks = int((await session.execute(select(func.count(TaskRun.id)).where(TaskRun.status == "running"))).scalar_one())
     failed_tasks = int((await session.execute(select(func.count(TaskRun.id)).where(TaskRun.status == "failed"))).scalar_one())
@@ -116,6 +130,8 @@ async def metrics_summary(
 
     return AppResponse(
         data={
+            "task_total_today": task_total_today,
+            "task_success_rate": round((succeeded_today / task_total_today), 4) if task_total_today else 0.0,
             "task_failed_rate": round((failed_last_hour / tasks_last_hour), 4) if tasks_last_hour else 0.0,
             "queued_tasks": queued_tasks,
             "running_tasks": running_tasks,

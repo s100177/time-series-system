@@ -3,12 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, model_validator
 
 
 class RealtimeSeriesPoint(BaseModel):
-    ts: datetime
+    timestamp: datetime = Field(validation_alias=AliasChoices("timestamp", "ts"))
     values: dict[str, float] = Field(default_factory=dict)
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class RealtimePredictRequest(BaseModel):
@@ -18,8 +20,10 @@ class RealtimePredictRequest(BaseModel):
 
 
 class RealtimePredictionPoint(BaseModel):
-    ts: datetime
+    timestamp: datetime = Field(validation_alias=AliasChoices("timestamp", "ts"))
     value: float
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class RealtimePredictResponse(BaseModel):
@@ -53,13 +57,19 @@ class PredictionJobListItem(BaseModel):
     id: int
     model_version_id: int
     dataset_version_id: int | None = None
-    task_run_id: int
+    task_id: int = Field(validation_alias=AliasChoices("task_id", "task_run_id"))
     status: str
     input_file_uri: str | None = None
     result_file_uri: str | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @computed_field(return_type=int)
+    @property
+    def task_run_id(self) -> int:
+        # Backward-compatible alias kept for callers still using task_run_id.
+        return self.task_id
 
 
 class PredictionJobDetail(PredictionJobListItem):
@@ -73,9 +83,11 @@ class PredictionJobDetail(PredictionJobListItem):
 
 
 class PredictionResultSamplePoint(BaseModel):
-    ts: datetime
+    timestamp: datetime = Field(validation_alias=AliasChoices("timestamp", "ts"))
     series_key: str
     value: float
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class PredictionJobResultSummary(BaseModel):

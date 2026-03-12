@@ -1,11 +1,11 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, computed_field
 
 
 class ModelCatalogItem(BaseModel):
-    key: str = Field(min_length=1, max_length=64)
+    model_type: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=128)
     description: str
     default_train_config: dict[str, int | float | str]
@@ -48,7 +48,7 @@ class TrainingJobCreateResponse(BaseModel):
 class TrainingJobListItem(BaseModel):
     id: int
     dataset_version_id: int
-    task_run_id: int
+    task_id: int = Field(validation_alias=AliasChoices("task_id", "task_run_id"))
     model_type: str
     status: str
     train_config: dict[str, Any] = Field(default_factory=dict)
@@ -57,6 +57,12 @@ class TrainingJobListItem(BaseModel):
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @computed_field(return_type=int)
+    @property
+    def task_run_id(self) -> int:
+        # Backward-compatible alias kept for callers still using task_run_id.
+        return self.task_id
 
 
 class TrainingJobDetail(TrainingJobListItem):

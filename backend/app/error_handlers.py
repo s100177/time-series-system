@@ -17,7 +17,8 @@ class ErrorCode:
 
 
 ERROR_CODES: dict[str, ErrorCode] = {
-    "VALIDATION_ERROR": ErrorCode(10001, "parameter validation failed", status.HTTP_422_UNPROCESSABLE_ENTITY),
+    "VALIDATION_ERROR": ErrorCode(10001, "parameter validation failed", status.HTTP_422_UNPROCESSABLE_CONTENT),
+    "RESOURCE_ALREADY_EXISTS": ErrorCode(10005, "resource already exists", status.HTTP_409_CONFLICT),
     "RESOURCE_NOT_FOUND": ErrorCode(10004, "resource not found", status.HTTP_404_NOT_FOUND),
     "UNAUTHORIZED": ErrorCode(20001, "unauthorized", status.HTTP_401_UNAUTHORIZED),
     "FORBIDDEN": ErrorCode(20003, "forbidden", status.HTTP_403_FORBIDDEN),
@@ -26,7 +27,7 @@ ERROR_CODES: dict[str, ErrorCode] = {
     ),
     "MODEL_VERSION_NOT_READY": ErrorCode(40006, "model version is not ready", status.HTTP_409_CONFLICT),
     "INVALID_PREDICTION_INPUT_LENGTH": ErrorCode(
-        50003, "prediction input length is invalid", status.HTTP_422_UNPROCESSABLE_ENTITY
+        50003, "prediction input length is invalid", status.HTTP_422_UNPROCESSABLE_CONTENT
     ),
     "INTERNAL_ERROR": ErrorCode(90001, "internal service error", status.HTTP_500_INTERNAL_SERVER_ERROR),
 }
@@ -87,7 +88,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             request,
             code=spec.code,
             message=spec.message,
-            details={"errors": exc.errors()},
+            details={"errors": exc.errors(), "hint": "check required fields and parameter formats"},
         )
         return JSONResponse(status_code=spec.http_status, content=payload.model_dump())
 
@@ -107,8 +108,13 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ValueError)
     async def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
         spec = ERROR_CODES["VALIDATION_ERROR"]
-        payload = _error_payload(request, code=spec.code, message=str(exc))
-        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=payload.model_dump())
+        payload = _error_payload(
+            request,
+            code=spec.code,
+            message=str(exc),
+            details={"hint": "check required fields and parameter formats"},
+        )
+        return JSONResponse(status_code=spec.http_status, content=payload.model_dump())
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, _: Exception) -> JSONResponse:

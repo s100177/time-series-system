@@ -6,7 +6,7 @@ class ModelService:
     async def list_supported_models(self) -> list[ModelCatalogItem]:
         return [
             ModelCatalogItem(
-                key="informer",
+                model_type="informer",
                 name="Informer",
                 description="Long-sequence time-series forecasting baseline.",
                 default_train_config={
@@ -19,7 +19,7 @@ class ModelService:
                 },
             ),
             ModelCatalogItem(
-                key="autoformer",
+                model_type="autoformer",
                 name="Autoformer",
                 description="Decomposition-based forecasting model.",
                 default_train_config={
@@ -32,7 +32,7 @@ class ModelService:
                 },
             ),
             ModelCatalogItem(
-                key="transformer",
+                model_type="transformer",
                 name="Transformer",
                 description="Vanilla Transformer baseline for forecasting.",
                 default_train_config={
@@ -50,7 +50,7 @@ class ModelService:
         return await InMemoryStore.list_models()
 
     async def create_model(self, payload: ModelCreate) -> ModelRead:
-        supported = {item.key for item in await self.list_supported_models()}
+        supported = {item.model_type for item in await self.list_supported_models()}
         if payload.model_type not in supported:
             raise ValueError(f"unsupported model_type: {payload.model_type}")
 

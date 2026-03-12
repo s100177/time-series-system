@@ -17,7 +17,7 @@ from app.celery_app import celery_app
 from app.config import get_settings
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import AsyncSessionLocal
+from app.database import make_task_session
 from app.models.dataset_version import DatasetVersion
 from app.models.model_version import ModelVersion
 from app.models.prediction_job import PredictionJob
@@ -248,7 +248,7 @@ async def _run_db_preprocess(
     preprocessing_config: dict[str, Any],
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
-    async with AsyncSessionLocal() as session:
+    async with make_task_session()() as session:
         task_run = await session.get(TaskRun, task_run_id)
         version = await session.get(DatasetVersion, dataset_version_id)
         preprocess_job: PreprocessJob | None = None
@@ -403,7 +403,7 @@ def preprocess_dataset(
 
 async def _run_db_train(self: Any, *, training_job_id: int) -> dict[str, Any]:
     now = datetime.now(UTC)
-    async with AsyncSessionLocal() as session:
+    async with make_task_session()() as session:
         row = await session.execute(
             select(TrainingJob)
             .options(
@@ -521,7 +521,7 @@ def train_model(self, training_job_id: int) -> dict[str, Any]:
 
 async def _run_db_batch_predict(self: Any, *, prediction_job_id: int) -> dict[str, Any]:
     now = datetime.now(UTC)
-    async with AsyncSessionLocal() as session:
+    async with make_task_session()() as session:
         row = await session.execute(
             select(PredictionJob)
             .options(

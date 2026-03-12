@@ -5,11 +5,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.auth import create_access_token, get_current_user, verify_password, verify_token
+from app.auth import create_access_token, get_current_user, hash_password, verify_password, verify_token
 from app.database import get_db_session
+from app.error_handlers import BusinessException, ERROR_CODES
 from app.models.audit_log import AuditLog
 from app.models.users import User
-from app.schemas.auth import CurrentUserResponse, LoginRequest, RefreshRequest, TokenResponse, UserClaims
+from app.schemas.auth import (
+    CurrentUserResponse,
+    LoginRequest,
+    RefreshRequest,
+    RegisterRequest,
+    RegisterResponse,
+    TokenResponse,
+    UserClaims,
+)
 from app.schemas.common import AppResponse
 
 
@@ -63,16 +72,22 @@ async def login(
     payload: LoginRequest,
     session: AsyncSession = Depends(get_db_session),
 ) -> AppResponse[TokenResponse]:
-    result = await session.execute(select(User).where(User.email == payload.email))
+    email = payload.email.strip().lower()
+    result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(payload.password, user.hashed_password):
         await _write_audit_log(
             session,
             action="login_failed",
             request=request,
-            details={"email": payload.email},
+            details={"email": email},
         )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+        raise BusinessException(
+            code=ERROR_CODES["UNAUTHORIZED"].code,
+            message="invalid email or password",
+            status_code=ERROR_CODES["UNAUTHORIZED"].http_status,
+            details={"action": "check credentials or register a new account"},
+        )
 
     token = _token_from_user(user)
     await _write_audit_log(
@@ -133,6 +148,40 @@ async def me(
             role=user.role,
             is_active=user.is_active,
         ),
+        request_id=request.state.request_id,
+    )
+
+
+@router.post("/register", response_model=AppResponse[RegisterResponse], status_code=status.HTTP_201_CREATED)
+async def register(
+    request: Request,
+    payload: RegisterRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> AppResponse[RegisterResponse]:
+    email = payload.email.strip().lower()
+    result = await session.execute(select(User).where(User.email == email))
+    if result.scalar_one_or_none() is not None:
+        raise BusinessException(
+            code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].code,
+            message="email already registered",
+            status_code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].http_status,
+            details={"email": email},
+        )
+
+    user = User(email=email, hashed_password=hash_password(payload.password), role="user", is_active=True)
+    session.add(user)
+    await session.flush()
+
+    await _write_audit_log(
+        session,
+        action="register",
+        request=request,
+        user=user,
+        details={"email": email},
+    )
+
+    return AppResponse(
+        data=RegisterResponse(id=user.id, email=user.email, role=user.role, is_active=user.is_active),
         request_id=request.state.request_id,
     )
 

@@ -29,5 +29,5 @@ api_router.include_router(prediction_jobs_router, prefix="/prediction-jobs", tag
 api_router.include_router(tasks_router, prefix="/tasks", tags=["tasks"])
 
 # Backward-compatible aliases during migration to v1 canonical resource names.
-api_router.include_router(predictions_router, prefix="/predict", tags=["predict"])
-api_router.include_router(training_jobs_router, prefix="/train", tags=["train"])
+api_router.include_router(predictions_router, prefix="/predict", tags=["predict"], deprecated=True)
+api_router.include_router(training_jobs_router, prefix="/train", tags=["train"], deprecated=True)

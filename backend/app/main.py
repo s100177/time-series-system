@@ -32,6 +32,9 @@ app = FastAPI(
     lifespan=lifespan,
     description="REST API for time-series datasets, model management, training, and prediction.",
     swagger_ui_parameters={"persistAuthorization": True},
+    docs_url=f"{settings.api_v1_prefix}/docs",
+    redoc_url=f"{settings.api_v1_prefix}/redoc",
+    openapi_url=f"{settings.api_v1_prefix}/openapi.json",
 )
 
 app.add_middleware(

@@ -2,6 +2,8 @@ from app.schemas.auth import (
     CurrentUserResponse,
     LoginRequest,
     RefreshRequest,
+    RegisterRequest,
+    RegisterResponse,
     TokenResponse,
     UserClaims,
 )
@@ -42,6 +44,8 @@ __all__ = [
     "RealtimePredictRequest",
     "RealtimePredictResponse",
     "RefreshRequest",
+    "RegisterRequest",
+    "RegisterResponse",
     "TaskActionResponse",
     "TaskDetail",
     "TaskListItem",

@@ -1,4 +1,5 @@
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -40,8 +41,11 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
     if algorithm != "pbkdf2_sha256":
         return False
-    salt = _b64url_decode(salt_b64)
-    expected = _b64url_decode(digest_b64)
+    try:
+        salt = _b64url_decode(salt_b64)
+        expected = _b64url_decode(digest_b64)
+    except (ValueError, binascii.Error):
+        return False
     actual = hashlib.pbkdf2_hmac("sha256", plain.encode("utf-8"), salt, 200_000)
     return hmac.compare_digest(expected, actual)
 
@@ -79,13 +83,16 @@ def verify_token(token: str) -> UserClaims:
         signing_input.encode("ascii"),
         hashlib.sha256,
     ).digest()
-    actual_signature = _b64url_decode(encoded_signature)
+    try:
+        actual_signature = _b64url_decode(encoded_signature)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token signature") from exc
     if not hmac.compare_digest(expected_signature, actual_signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token signature")
 
     try:
         payload = json.loads(_b64url_decode(encoded_payload))
-    except (ValueError, json.JSONDecodeError) as exc:
+    except (ValueError, json.JSONDecodeError, binascii.Error) as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token payload") from exc
 
     exp = int(payload.get("exp", 0))

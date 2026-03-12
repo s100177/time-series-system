@@ -17,7 +17,7 @@ class AppResponse(BaseModel, Generic[T]):
 
 
 class ErrorResponse(BaseModel):
-    code: int = Field(ne=0)
+    code: int = Field(json_schema_extra={"ge": 1})
     message: str = Field(min_length=1)
     data: None = None
     request_id: str = Field(min_length=1)
