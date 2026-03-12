@@ -75,7 +75,7 @@
 列表接口通用参数定义如下（按资源选择性支持）：
 
 - `page`：页码，从 `1` 开始
-- `page_size`：每页条数，默认 `20`，最大 `100`
+- `page_size`：每页条数，默认 `20`，最大 `100`（若接口有单独约束，以接口定义为准）
 - `keyword`：关键字搜索
 - `status`：状态过滤
 
@@ -93,14 +93,26 @@
 当前实现支持矩阵（2026-03-12）：
 
 - `GET /datasets`：支持 `page`、`page_size`、`keyword`、`status`，固定按 `created_at desc`。
+  - `status` 仅允许：`uploaded`、`processing`、`ready`、`failed`、`archived`
+  - `status` 过滤语义绑定 `dataset.current_version.status`（不是 `datasets.status`）
+  - 列表项中的 `status` 字段与过滤口径一致，返回当前版本状态
 - `GET /training-jobs`：支持 `page`、`page_size`、`status`，固定按 `created_at desc`。
+  - `status` 仅允许：`created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
 - `GET /model-versions`：支持 `page`、`page_size`、`model_type`、`status`，固定按 `created_at desc`。
+  - `status` 仅允许：`draft`、`training`、`ready`、`deprecated`、`archived`
 - `GET /prediction-jobs`：支持 `page`、`page_size`、`status`，固定按 `created_at desc`。
+  - `status` 仅允许：`created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
 - `GET /tasks`：支持 `page`、`page_size`、`task_type`、`status`，固定按 `created_at desc`。
+  - `task_type` 仅允许：`preprocess`、`training`、`prediction`
+  - `status` 仅允许：`created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
+- `GET /tasks/{task_id}/logs`：支持 `page`、`page_size`，固定按 `created_at desc`（默认 `50`，最大 `100`）。
+- `GET /model-versions/{version_id}/metrics`：支持 `page`、`page_size`、`metric_name`、`split_type`，固定按 `created_at desc`。
+- `GET /dataset-versions/{version_id}/quality-reports`：支持 `page`、`page_size`、`report_type`，固定按 `created_at desc`。
 
 说明：
 
 - 当前版本不支持客户端传入 `sort_by`、`sort_order` 自定义排序；服务端统一按 `created_at desc` 返回。
+- `status` / `task_type` 等枚举过滤属于领域约束：除了 API 参数校验外，service 层直调也必须拒绝非法值（`422` + `10001`）。
 
 ## 5. 错误码约定
 
@@ -121,6 +133,7 @@
 - `20001`：未认证
 - `20003`：权限不足
 - `30004`：数据集版本未就绪
+- `30005`：数据集预处理任务已在执行中
 - `40006`：模型版本未就绪
 - `50003`：预测输入长度非法
 - `90001`：内部服务异常
@@ -133,17 +146,19 @@
 - `POST /auth/login`：用户登录
 - `POST /auth/refresh`：刷新令牌
 - `GET /auth/me`：获取当前用户信息
-- `POST /auth/token`：兼容历史调用（deprecated）
+- `POST /auth/token`：兼容历史调用（deprecated，仍需记录审计日志）
 
 ### 6.2 数据集管理
 
-- `POST /datasets/upload`：上传数据集文件并创建数据集版本
+- `POST /datasets/upload`：上传数据集文件并创建数据集版本，同时自动触发预处理任务
 - `GET /datasets`：分页查询数据集
 - `GET /datasets/{dataset_id}`：查询数据集详情
 - `GET /dataset-versions/{version_id}`：查询数据集版本详情
 - `GET /datasets/{dataset_id}/preview`：预览数据样本
 - `POST /dataset-versions/{version_id}/preprocess`：创建预处理任务
 - `GET /dataset-versions/{version_id}/quality-report`：查询质量报告
+- `GET /dataset-versions/{version_id}/quality-reports`：分页查询质量报告记录（可按 `report_type` 过滤）
+- `POST /dataset-versions/{version_id}/quality-reports`：创建质量报告记录
 
 ### 6.3 模型训练与版本
 
@@ -153,6 +168,9 @@
 - `GET /training-jobs/{job_id}`：查询训练任务详情
 - `GET /model-versions`：分页查询模型版本
 - `GET /model-versions/{version_id}`：查询模型版本详情
+- `GET /model-versions/{version_id}/metrics`：查询模型指标（可按 `metric_name`、`split_type` 过滤）
+- `POST /model-versions/{version_id}/metrics`：创建单条模型指标
+- `POST /model-versions/{version_id}/metrics/bulk`：批量写入模型指标（训练历史）
 
 ### 6.4 预测服务
 
@@ -212,14 +230,34 @@
 - `name`：数据集名称
 - `description`：描述
 - `time_column`：时间列名
-- `target_columns`：目标列列表
+- `target_columns`：目标列列表（`multipart/form-data`）
 - `frequency`：数据频率，例如 `15min`、`1h`、`1d`
+
+`target_columns` 编码约定：
+
+- 推荐：以数组字段传递（重复键），例如 `target_columns=load`、`target_columns=temperature`。
+- 兼容：单个 JSON 数组字符串（如 `["load","temperature"]`）。
+- 兼容：单个逗号分隔字符串（如 `load,temperature`）。
 
 响应字段：
 
 - `dataset_id`
 - `dataset_version_id`
+- `preprocess_task_id`：上传后自动创建的预处理任务 ID
 - `status`
+
+行为说明：
+
+- 该接口在完成数据集版本创建后，会立即按默认预处理配置触发一次预处理任务（等价于内部调用 `POST /dataset-versions/{version_id}/preprocess`）。
+- 因为存在自动触发，`status` 可能直接返回 `processing`（而非仅 `uploaded`）。
+
+`GET /api/v1/datasets` 列表过滤约束：
+
+- `status`：可选，仅允许 `uploaded`、`processing`、`ready`、`failed`、`archived`
+- `status` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）
+- service 层直接调用也必须执行同等约束，拒绝非法 `status`（`422` + `10001`）
+- `status` 的过滤字段为当前数据集版本状态（`dataset.current_version.status`），不使用 `datasets.status`
+- 列表项 `status` 字段返回当前数据集版本状态；若数据集尚无 `current_version`，可回退为数据集自身状态
 
 ### 7.2 创建预处理任务
 
@@ -242,6 +280,12 @@
 - `task_id`
 - `job_type`：`preprocess`
 - `status`
+
+并发约束：
+
+- 同一 `dataset_version_id` 同一时间只允许一个活动预处理任务。
+- 活动状态定义：`created`、`queued`、`running`、`cancel_requested`。
+- 若重复提交且已有活动任务，接口应返回 `409`，错误码 `30005`。
 
 ### 7.3 创建训练任务
 
@@ -281,6 +325,18 @@
 - `task_id`
 - `model_type`
 - `status`
+
+查询参数校验约束：
+
+- `status`：可选，仅允许 `created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
+- `status` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）
+- service 层直接调用也必须执行同等约束，拒绝非法 `status`（`422` + `10001`）
+
+`GET /api/v1/model-versions` 列表过滤约束：
+
+- `status`：可选，仅允许 `draft`、`training`、`ready`、`deprecated`、`archived`
+- `status` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）
+- service 层直接调用也必须执行同等约束，拒绝非法 `status`（`422` + `10001`）
 
 ### 7.4 实时预测
 
@@ -341,6 +397,136 @@
 - `task_id`
 - `status`
 
+查询参数校验约束：
+
+- `status`：可选，仅允许 `created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
+- `status` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）
+- service 层直接调用也必须执行同等约束，拒绝非法 `status`（`422` + `10001`）
+
+### 7.6 模型指标接口
+
+`GET /api/v1/model-versions/{version_id}/metrics`
+
+请求参数：
+
+- `page`：页码，从 `1` 开始，默认 `1`
+- `page_size`：每页条数，默认 `20`，最大 `100`
+- `metric_name`：可选，按指标名过滤
+- `split_type`：可选，`train/val/test`
+
+校验约束：
+
+- `split_type` 传入非 `train/val/test` 时，接口应返回参数校验错误（HTTP `422`）。
+- 该枚举约束属于领域数据约束，除 API 入参外，服务层直接写入也必须执行同样校验，禁止写入 `train/val/test` 之外的值。
+
+响应字段：
+
+- `metrics`
+- `page`
+- `page_size`
+- `total`
+
+`POST /api/v1/model-versions/{version_id}/metrics`
+
+请求字段：
+
+- `metric_name`
+- `metric_value`
+- `split_type`：可选，`train/val/test`
+- `epoch`：可选
+- `labels`：可选标签
+
+响应字段：
+
+- `id`
+- `model_version_id`
+- `metric_name`
+- `metric_value`
+- `split_type`
+- `epoch`
+- `labels`
+- `created_at`
+
+`POST /api/v1/model-versions/{version_id}/metrics/bulk`：
+
+- 请求体为上述对象数组，长度必须在 `1~100`
+- 请求体为空或超过 `100` 条时，接口应返回参数校验错误（HTTP `422`）
+- 响应结构与 `GET /api/v1/model-versions/{version_id}/metrics` 一致（`metrics` + `page` + `page_size` + `total`）
+- `total` 表示本次响应中的指标条数（批量创建时应等于成功写入条数）
+
+响应示例：
+
+```json
+{
+  "metrics": [
+    {
+      "id": 101,
+      "model_version_id": 8,
+      "metric_name": "mse",
+      "metric_value": 0.12,
+      "split_type": "train",
+      "epoch": 1,
+      "labels": null,
+      "created_at": "2026-03-12T15:05:11Z"
+    }
+  ],
+  "page": 1,
+  "page_size": 1,
+  "total": 1
+}
+```
+
+### 7.7 质量报告接口
+
+`GET /api/v1/dataset-versions/{version_id}/quality-reports`
+
+请求参数：
+
+- `page`：页码，从 `1` 开始，默认 `1`
+- `page_size`：每页条数，默认 `20`，最大 `100`
+- `report_type`：可选，`completeness/uniqueness/freshness/accuracy`
+
+校验约束：
+
+- `report_type` 传入非 `completeness/uniqueness/freshness/accuracy` 时，接口应返回参数校验错误（HTTP `422`）。
+
+响应字段：
+
+- `reports`
+- `page`
+- `page_size`
+- `total`
+
+`POST /api/v1/dataset-versions/{version_id}/quality-reports`
+
+请求字段：
+
+- `report_type`：仅允许 `completeness`、`uniqueness`、`freshness`、`accuracy`
+- `metrics`
+- `overall_score`：可选，范围 `0~1`
+- `issues`：可选
+- `recommendations`：可选
+- `row_count`：可选
+- `analyzed_columns`：可选
+
+校验约束：
+
+- `report_type` 传入非上述枚举值时，接口应返回参数校验错误（HTTP `422`）。
+- 该枚举约束属于领域数据约束，除 API 入参外，服务层直接写入也必须执行同样校验，禁止写入枚举外值。
+
+响应字段：
+
+- `id`
+- `dataset_version_id`
+- `report_type`
+- `overall_score`
+- `metrics`
+- `issues`
+- `recommendations`
+- `row_count`
+- `analyzed_columns`
+- `created_at`
+
 ## 8. 任务中心接口约束
 
 ### 8.1 任务详情响应
@@ -359,12 +545,58 @@
 - `error_code`
 - `error_message`
 
+`business_type` 与 `business_id` 语义约束：
+
+- `task_type=preprocess` 时，`business_type` 应为 `preprocess_job`，`business_id` 应为 `preprocess_jobs.id`
+- `task_type=training` 时，`business_type` 应为 `training_job`，`business_id` 应为 `training_jobs.id`
+- `task_type=prediction` 时，`business_type` 应为 `prediction_job`，`business_id` 应为 `prediction_jobs.id`
+
+说明：
+
+- 取消/重试链路依赖上述映射回写业务表状态；若 `business_id` 指向错误资源，将导致任务状态与业务状态不一致。
+
 ### 8.2 取消与重试规则
 
 - 成功终态统一使用 `succeeded`（不使用 `completed`）
-- 只有 `created`、`queued`、`running` 状态允许取消
+- 首次取消仅允许 `created`、`queued`、`running` 状态：
+  - `created -> cancelled`
+  - `queued/running -> cancel_requested`
+- 取消操作必须幂等：
+  - 对已处于 `cancel_requested` 或 `cancelled` 的任务再次调用取消，返回 `200` 与当前状态，不应报错
 - 只有 `failed`、`cancelled` 状态允许重试
 - 重试时必须复制原始参数快照，生成新的执行记录
+- 重试生成的新任务必须使用规范化业务映射，不能继承历史错误值：
+  - `task_type=preprocess` -> `business_type=preprocess_job`，`business_id=新的 preprocess_jobs.id`
+  - `task_type=training` -> `business_type=training_job`，`business_id=新的 training_jobs.id`
+  - `task_type=prediction` -> `business_type=prediction_job`，`business_id=新的 prediction_jobs.id`
+
+### 8.3 任务日志分页约束
+
+`GET /api/v1/tasks/{task_id}/logs`
+
+查询参数：
+
+- `page`：页码，从 `1` 开始
+- `page_size`：每页条数，默认 `50`，最大 `100`
+
+校验要求：
+
+- `page < 1` 或 `page_size < 1` 时返回参数校验错误（HTTP `422`）
+- `page_size > 100` 时返回参数校验错误（HTTP `422`）
+
+### 8.4 任务列表过滤约束
+
+`GET /api/v1/tasks`
+
+查询参数：
+
+- `task_type`：可选，仅允许 `preprocess`、`training`、`prediction`
+- `status`：可选，仅允许 `created`、`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`
+
+校验要求：
+
+- `task_type` 或 `status` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）。
+- 该枚举约束属于领域约束，service 层直接调用也必须拒绝非法 `task_type/status`（`422` + `10001`）。
 
 ## 9. 版本兼容规则
 
@@ -374,6 +606,7 @@
 
 ## 10. 安全与审计要求
 
-- 登录、上传、训练、预测、取消、重试必须记录审计日志
+- 登录、上传、训练、预测、取消、重试、模型指标写入、质量报告写入必须记录审计日志
+- 兼容端点 `POST /auth/token` 也必须记录审计日志（建议 action：`token_compat_issue`）
 - 敏感字段在日志中需要脱敏，例如令牌、密码、私钥
 - 文件下载接口如后续新增，必须校验资源归属与权限

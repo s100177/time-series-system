@@ -68,6 +68,7 @@ class DatasetVersionRead(BaseModel):
 class DatasetUploadResponse(BaseModel):
     dataset_id: int
     dataset_version_id: int
+    preprocess_task_id: int | None = None
     status: DatasetVersionStatus | str
 
 
@@ -109,7 +110,7 @@ class DatasetQualityReportResponse(BaseModel):
 class DataQualityReportCreate(BaseModel):
     """Schema for creating a data quality report."""
 
-    report_type: str = Field(min_length=1, max_length=64)
+    report_type: Literal["completeness", "uniqueness", "freshness", "accuracy"]
     overall_score: float | None = Field(default=None, ge=0, le=1)
     metrics: dict[str, Any]
     issues: dict[str, Any] | None = None
@@ -137,4 +138,6 @@ class DataQualityReportListResponse(BaseModel):
     """Schema for listing data quality reports."""
 
     reports: list[DataQualityReportRead]
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
     total: int

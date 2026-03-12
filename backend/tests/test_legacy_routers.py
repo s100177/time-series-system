@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
-from app.auth import get_current_user
-from app.database import get_async_session
+from app.auth import decode_access_token, get_current_user
+from app.database import get_async_session, get_db_session
 from app.main import app
+from app.models.audit_log import AuditLog
 from app.models.model_version import ModelVersion
 from app.schemas.auth import UserClaims
 
@@ -30,12 +32,33 @@ def _admin_claims() -> UserClaims:
 
 @pytest.mark.anyio
 async def test_auth_token_compat_endpoint_still_works(client: httpx.AsyncClient) -> None:
-    response = await client.post("/api/v1/auth/token")
+    class TokenSession:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+            self.commit = AsyncMock()
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["code"] == 0
-    assert payload["data"]["token_type"] == "bearer"
+        def add(self, obj: object) -> None:
+            self.added.append(obj)
+
+    session = TokenSession()
+
+    async def override_db():
+        yield session
+
+    app.dependency_overrides[get_db_session] = override_db
+    try:
+        response = await client.post("/api/v1/auth/token")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["code"] == 0
+        assert payload["data"]["token_type"] == "bearer"
+        claims = decode_access_token(payload["data"]["access_token"])
+        assert claims.sub == "api-user"
+        assert session.commit.await_count == 1
+        assert any(isinstance(item, AuditLog) and item.action == "token_compat_issue" for item in session.added)
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.mark.anyio

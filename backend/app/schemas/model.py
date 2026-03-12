@@ -121,4 +121,6 @@ class ModelMetricListResponse(BaseModel):
     """Schema for listing model metrics."""
 
     metrics: list[ModelMetricRead]
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
     total: int

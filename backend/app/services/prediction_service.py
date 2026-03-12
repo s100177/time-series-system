@@ -33,6 +33,9 @@ from app.schemas.prediction import (
 
 
 settings = get_settings()
+ALLOWED_PREDICTION_JOB_STATUSES = frozenset(
+    {"created", "queued", "running", "succeeded", "failed", "cancel_requested", "cancelled"}
+)
 
 
 def _get_tslib_adapter():
@@ -272,6 +275,7 @@ class PredictionService:
         status: str | None,
         session: AsyncSession | None = None,
     ) -> PaginatedResponse[PredictionJobListItem]:
+        self._validate_prediction_job_status(status)
         if session is None:
             async with AsyncSessionLocal() as standalone_session:
                 return await self.list_prediction_jobs(
@@ -416,6 +420,24 @@ class PredictionService:
                 )
             normalized.append({"ts": ts_value, "values": point.get("values") or {}})
         return normalized
+
+    @staticmethod
+    def _validate_prediction_job_status(status: str | None) -> None:
+        if status is None:
+            return
+        if status in ALLOWED_PREDICTION_JOB_STATUSES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="status must be one of created/queued/running/succeeded/failed/cancel_requested/cancelled",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "status",
+                "allowed_values": sorted(ALLOWED_PREDICTION_JOB_STATUSES),
+                "actual_value": status,
+            },
+        )
 
     @staticmethod
     def _append_audit_log(

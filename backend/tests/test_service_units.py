@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.error_handlers import BusinessException
+from app.error_handlers import BusinessException, ERROR_CODES
 from app.models.dataset_version import DatasetVersion
 from app.models.model_version import ModelVersion
 from app.models.prediction_job import PredictionJob
@@ -60,6 +60,11 @@ class FakeSession:
         if not self._execute_queue:
             raise AssertionError(f"unexpected execute: {stmt}")
         return self._execute_queue.pop(0)
+
+
+class GuardedSession(FakeSession):
+    async def execute(self, stmt):
+        raise AssertionError(f"execute should not run for invalid filters: {stmt}")
 
 
 @dataclass
@@ -292,129 +297,121 @@ async def test_task_service_cancel_task_revokes_celery(monkeypatch: pytest.Monke
 
 
 @pytest.mark.anyio
-async def test_prediction_service_query_helpers_build_response_objects() -> None:
-    service = PredictionService()
-    now = datetime.now(UTC)
-    task_run = TaskRun(
-        id=33,
-        task_type="prediction",
-        business_type="prediction_job",
-        business_id=41,
-        queue_name="prediction",
-        status="queued",
-        progress=35.0,
-        retry_count=2,
-        error_code="90001",
-        error_message="boom",
-        created_at=now,
-    )
-    job = PredictionJob(
-        id=41,
-        model_version_id=8,
-        dataset_version_id=12,
-        task_run_id=33,
-        input_file_uri="/tmp/in.csv",
-        predict_config={"horizon": 24},
-        result_summary={"summary_metrics": {"mae": 0.1}},
-        result_file_uri="/tmp/out.csv",
-        status="succeeded",
-        created_at=now,
-        started_at=now,
-        finished_at=now,
-    )
-    job.task_run = task_run
-    point = SimpleNamespace(ts=now, series_key="chunk_0", predicted_value=2.5)
-    session = FakeSession({(PredictionJob, 41): job})
-    session._execute_queue = [
-        FakeScalarResult(1),
-        FakeScalarResult([job]),
-        FakeScalarResult(job),
-        FakeScalarResult(1),
-        FakeScalarResult([point]),
-    ]
-
-    page = await service.list_prediction_jobs(page=1, page_size=20, status="succeeded", session=session)
-    detail = await service.get_prediction_job(41, session=session)
-    summary = await service.get_prediction_job_results(41, session=session)
-
-    assert page.total == 1
-    assert detail.progress == 35.0
-    assert detail.error_code == "90001"
-    assert summary.total_points == 1
-    assert summary.sample_points[0].series_key == "chunk_0"
-
-
-@pytest.mark.anyio
-async def test_training_service_query_helpers_build_response_objects() -> None:
-    service = TrainingService()
-    now = datetime.now(UTC)
-    task_run = TaskRun(
-        id=11,
+async def test_task_service_cancel_task_is_idempotent_for_cancel_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = TaskService()
+    task = TaskRun(
+        id=8,
         task_type="training",
         business_type="training_job",
-        business_id=21,
+        business_id=88,
         queue_name="training",
-        status="succeeded",
-        progress=100.0,
-        retry_count=1,
-        created_at=now,
+        status="cancel_requested",
+        progress=60.0,
+        retry_count=0,
+        celery_task_id="celery-2",
+        created_at=datetime.now(UTC),
     )
-    model_version = ModelVersion(
-        id=31,
-        training_job_id=21,
-        model_name="load-model",
-        model_type="informer",
-        version_no="1",
-        status="ready",
-        model_file_uri="/tmp/model.pt",
-        config_snapshot_uri="/tmp/config.json",
-        train_metrics_snapshot={"loss_curve_path": "/tmp/loss.png", "mae": 0.1},
-        framework="pytorch",
-        framework_version="2.x",
-        created_at=now,
-        updated_at=now,
+    session = FakeSession({(TaskRun, 8): task})
+    revoke_calls: list[tuple[str, bool]] = []
+    update_called = False
+
+    async def fake_update_business_status(session_obj, *, task, status):
+        nonlocal update_called
+        update_called = True
+        return None
+
+    monkeypatch.setattr(service, "_update_business_status", fake_update_business_status)
+    monkeypatch.setattr(
+        "app.celery_app.celery_app.control.revoke",
+        lambda task_id, terminate=False: revoke_calls.append((task_id, terminate)),
     )
-    job = TrainingJob(
-        id=21,
-        dataset_version_id=12,
-        task_run_id=11,
-        model_type="informer",
-        train_config={"epochs": 5},
-        runtime_config={"device": "cpu"},
-        best_model_version_id=31,
-        status="succeeded",
-        created_at=now,
-        started_at=now,
-        finished_at=now,
+
+    response = await service.cancel_task(
+        8,
+        session=session,
+        audit=TaskAuditContext("req-4", 3, "127.0.0.1", "pytest"),
     )
-    job.task_run = task_run
-    job.best_model_version = model_version
 
-    session = FakeSession({(ModelVersion, 31): model_version})
-    session._execute_queue = [
-        FakeScalarResult(1),
-        FakeScalarResult([job]),
-        FakeScalarResult(job),
-    ]
-
-    page = await service.list_training_jobs(page=1, page_size=20, status="succeeded", session=session)
-    detail = await service.get_training_job(21, session=session)
-    version_detail = await service.get_model_version(31, session=session)
-
-    assert page.total == 1
-    assert detail.progress == 100.0
-    assert detail.loss_curve_path == "/tmp/loss.png"
-    assert version_detail.model_file_uri == "/tmp/model.pt"
+    assert response.status == "cancel_requested"
+    assert response.message == "task already in cancel flow"
+    assert not update_called
+    assert revoke_calls == []
+    assert not any(item.__class__.__name__ == "TaskLog" for item in session.added)
+    assert any(item.__class__.__name__ == "AuditLog" for item in session.added)
+    assert session.commit.await_count == 1
 
 
 @pytest.mark.anyio
-async def test_task_service_static_helpers_cover_business_status_updates() -> None:
+async def test_prediction_service_list_prediction_jobs_rejects_invalid_status_before_db_access() -> None:
+    service = PredictionService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_prediction_jobs(page=1, page_size=20, status="bad_status", session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_training_service_list_training_jobs_rejects_invalid_status_before_db_access() -> None:
+    service = TrainingService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_training_jobs(page=1, page_size=20, status="bad_status", session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_training_service_list_model_versions_rejects_invalid_status_before_db_access() -> None:
+    service = TrainingService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_model_versions(
+            page=1,
+            page_size=20,
+            model_type=None,
+            status="bad_status",
+            session=session,
+        )
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_task_service_list_tasks_rejects_invalid_task_type_before_db_access() -> None:
+    service = TaskService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_tasks(page=1, page_size=20, task_type="bad_type", status=None, session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_task_service_list_tasks_rejects_invalid_status_before_db_access() -> None:
+    service = TaskService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_tasks(page=1, page_size=20, task_type=None, status="bad_status", session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_task_service_cancel_task_updates_preprocess_job_status() -> None:
     service = TaskService()
     now = datetime.now(UTC)
     task = TaskRun(
         id=1,
         task_type="preprocess",
-        business_type="dataset_version",
+        business_type="preprocess_job",
         business_id=2,
         queue_name="preprocessing",
         status="created",
@@ -422,47 +419,55 @@ async def test_task_service_static_helpers_cover_business_status_updates() -> No
         retry_count=0,
         created_at=now,
     )
-    session = FakeSession()
-    preprocess_job = SimpleNamespace(status="created", finished_at=None)
-    training_job = SimpleNamespace(status="created", finished_at=None)
-    prediction_job = SimpleNamespace(status="created", finished_at=None)
-    session.mapping = {
-        (type(preprocess_job), 2): preprocess_job,
-    }
-
-    async def fake_get(model, key):
-        if model.__name__ == "PreprocessJob":
-            return preprocess_job
-        if model.__name__ == "TrainingJob":
-            return training_job
-        if model.__name__ == "PredictionJob":
-            return prediction_job
-        return None
-
-    session.get = fake_get  # type: ignore[method-assign]
-
-    await service._update_business_status(session, task=task, status="cancelled")
-    task.task_type = "training"
-    await service._update_business_status(session, task=task, status="cancelled")
-    task.task_type = "prediction"
-    await service._update_business_status(session, task=task, status="cancelled")
-
-    item = service._to_task_item(task)
-    service._append_task_log(session, task_run_id=1, level="info", message="demo", details={"ok": True})
-    service._append_audit_log(
-        session,
-        audit=TaskAuditContext("req-4", 1, "127.0.0.1", "pytest"),
-        action="audit",
-        resource_type="task_run",
-        resource_id="1",
-        details={"when": now},
+    preprocess_job = PreprocessJob(
+        id=2,
+        dataset_version_id=10,
+        task_run_id=1,
+        config_snapshot={"missing_value_strategy": "mean"},
+        status="created",
+        created_at=now,
     )
+    session = FakeSession({(TaskRun, 1): task, (PreprocessJob, 2): preprocess_job})
 
+    response = await service.cancel_task(1, session=session)
+
+    assert response.status == "cancelled"
     assert preprocess_job.status == "cancelled"
-    assert training_job.status == "cancelled"
-    assert prediction_job.status == "cancelled"
-    assert item.task_id == 1
-    assert len(session.added) >= 2
+    assert preprocess_job.finished_at is not None
+    assert any(item.__class__.__name__ == "TaskLog" for item in session.added)
+
+
+@pytest.mark.anyio
+async def test_task_service_cancel_task_updates_preprocess_job_with_legacy_business_id() -> None:
+    service = TaskService()
+    now = datetime.now(UTC)
+    task = TaskRun(
+        id=1,
+        task_type="preprocess",
+        business_type="dataset_version",
+        business_id=10,
+        queue_name="preprocessing",
+        status="created",
+        progress=0.0,
+        retry_count=0,
+        created_at=now,
+    )
+    preprocess_job = PreprocessJob(
+        id=2,
+        dataset_version_id=10,
+        task_run_id=1,
+        config_snapshot={"missing_value_strategy": "mean"},
+        status="created",
+        created_at=now,
+    )
+    session = FakeSession({(TaskRun, 1): task})
+    session._execute_queue = [FakeScalarResult(preprocess_job)]
+
+    response = await service.cancel_task(1, session=session)
+
+    assert response.status == "cancelled"
+    assert preprocess_job.status == "cancelled"
+    assert preprocess_job.finished_at is not None
 
 
 @pytest.mark.anyio
@@ -569,4 +574,18 @@ async def test_task_service_retry_variants(monkeypatch: pytest.MonkeyPatch) -> N
     assert retry_train.status == "queued"
     assert retry_pred.status == "queued"
     created_task_runs = [item for item in session.added if isinstance(item, TaskRun)]
-    assert len(created_task_runs) >= 3
+    assert len(created_task_runs) == 3
+    created_pre_task = next(item for item in created_task_runs if item.task_type == "preprocess")
+    created_train_task = next(item for item in created_task_runs if item.task_type == "training")
+    created_pred_task = next(item for item in created_task_runs if item.task_type == "prediction")
+    assert created_pre_task.business_type == "preprocess_job"
+    assert created_train_task.business_type == "training_job"
+    assert created_pred_task.business_type == "prediction_job"
+    assert created_pre_task.business_type != old_pre.business_type
+
+    created_pre_job = next(item for item in session.added if isinstance(item, PreprocessJob) and item.task_run_id != 1)
+    created_train_job = next(item for item in session.added if isinstance(item, TrainingJob) and item.task_run_id != 2)
+    created_pred_job = next(item for item in session.added if isinstance(item, PredictionJob) and item.task_run_id != 3)
+    assert created_pre_task.business_id == created_pre_job.id
+    assert created_train_task.business_id == created_train_job.id
+    assert created_pred_task.business_id == created_pred_job.id

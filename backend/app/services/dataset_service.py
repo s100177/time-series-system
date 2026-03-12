@@ -39,6 +39,8 @@ from app.schemas.dataset import (
 settings = get_settings()
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024  # 1GB
+ALLOWED_REPORT_TYPES = frozenset({"completeness", "uniqueness", "freshness", "accuracy"})
+ALLOWED_DATASET_VERSION_STATUSES = frozenset({"uploaded", "processing", "ready", "failed", "archived"})
 
 
 @dataclass(slots=True)
@@ -137,15 +139,20 @@ class DatasetService:
         keyword: str | None = None,
         status: str | None = None,
     ) -> PaginatedResponse[DatasetListItem]:
-        base_stmt: Select[tuple[Dataset]] = select(Dataset)
+        self._validate_dataset_status(status)
+        base_stmt: Select[tuple[Dataset]] = select(Dataset).options(selectinload(Dataset.current_version))
         count_stmt = select(func.count(Dataset.id))
+
+        if status:
+            base_stmt = base_stmt.join(DatasetVersion, Dataset.current_version_id == DatasetVersion.id)
+            count_stmt = count_stmt.join(DatasetVersion, Dataset.current_version_id == DatasetVersion.id)
 
         filters = []
         if keyword:
             pattern = f"%{keyword.strip()}%"
             filters.append(or_(Dataset.name.ilike(pattern), Dataset.description.ilike(pattern)))
         if status:
-            filters.append(Dataset.status == status)
+            filters.append(DatasetVersion.status == status)
         if filters:
             base_stmt = base_stmt.where(*filters)
             count_stmt = count_stmt.where(*filters)
@@ -266,10 +273,33 @@ class DatasetService:
                 status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
             )
 
+        active_statuses = ("created", "queued", "running", "cancel_requested")
+        active_task_stmt = (
+            select(TaskRun.id)
+            .join(PreprocessJob, PreprocessJob.task_run_id == TaskRun.id)
+            .where(
+                PreprocessJob.dataset_version_id == version_id,
+                TaskRun.status.in_(active_statuses),
+            )
+            .limit(1)
+        )
+        active_task_run_id = (await session.execute(active_task_stmt)).scalar_one_or_none()
+        if active_task_run_id is not None:
+            raise BusinessException(
+                code=ERROR_CODES["PREPROCESS_TASK_ACTIVE"].code,
+                message=ERROR_CODES["PREPROCESS_TASK_ACTIVE"].message,
+                status_code=ERROR_CODES["PREPROCESS_TASK_ACTIVE"].http_status,
+                details={
+                    "dataset_version_id": version_id,
+                    "active_task_run_id": int(active_task_run_id),
+                    "active_statuses": list(active_statuses),
+                },
+            )
+
         task_run = TaskRun(
             task_type="preprocess",
-            business_type="dataset_version",
-            business_id=version_id,
+            business_type="preprocess_job",
+            business_id=None,
             queue_name=settings.celery_preprocess_queue,
             status="created",
             progress=0.0,
@@ -286,6 +316,8 @@ class DatasetService:
             status="created",
         )
         session.add(preprocess_job)
+        await session.flush()
+        task_run.business_id = preprocess_job.id
 
         version.status = "processing"
         version.preprocess_snapshot = config.model_dump()
@@ -405,6 +437,8 @@ class DatasetService:
     async def list_quality_reports(
         self,
         dataset_version_id: int,
+        page: int = 1,
+        page_size: int = 20,
         report_type: str | None = None,
         session: AsyncSession | None = None,
     ) -> DataQualityReportListResponse:
@@ -412,12 +446,15 @@ class DatasetService:
 
         Args:
             dataset_version_id: Dataset version ID to filter by
+            page: Page number, starting from 1
+            page_size: Number of rows per page
             report_type: Optional report type filter (completeness/uniqueness/freshness/accuracy)
             session: Optional database session
 
         Returns:
             DataQualityReportListResponse with filtered reports
         """
+        self._validate_report_type(report_type)
         close_session = False
         if session is None:
             session = AsyncSessionLocal()
@@ -431,7 +468,11 @@ class DatasetService:
             if report_type:
                 stmt = stmt.where(DataQualityReport.report_type == report_type)
 
-            stmt = stmt.order_by(DataQualityReport.created_at.desc())
+            stmt = (
+                stmt.order_by(DataQualityReport.created_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
 
             result = await session.execute(stmt)
             reports = result.scalars().all()
@@ -448,6 +489,8 @@ class DatasetService:
 
             return DataQualityReportListResponse(
                 reports=[self._to_quality_report_read(r) for r in reports],
+                page=page,
+                page_size=page_size,
                 total=total,
             )
         finally:
@@ -492,6 +535,7 @@ class DatasetService:
         recommendations: dict | None = None,
         row_count: int | None = None,
         analyzed_columns: list[str] | None = None,
+        audit: AuditContext | None = None,
         session: AsyncSession | None = None,
     ) -> DataQualityReportRead:
         """Create a new data quality report.
@@ -513,6 +557,7 @@ class DatasetService:
         Raises:
             BusinessException: If dataset version not found
         """
+        self._validate_report_type(report_type)
         close_session = False
         if session is None:
             session = AsyncSessionLocal()
@@ -540,6 +585,20 @@ class DatasetService:
             )
             session.add(report)
             await session.flush()
+            if audit is not None:
+                self._append_audit_log(
+                    session,
+                    audit=audit,
+                    action="create_data_quality_report",
+                    resource_type="dataset_version",
+                    resource_id=str(dataset_version_id),
+                    details={
+                        "dataset_version_id": dataset_version_id,
+                        "report_type": report_type,
+                        "row_count": row_count,
+                    },
+                )
+            await session.commit()
             await session.refresh(report)
 
             return self._to_quality_report_read(report)
@@ -632,12 +691,50 @@ class DatasetService:
         )
 
     @staticmethod
+    def _validate_report_type(report_type: str | None) -> None:
+        if report_type is None:
+            return
+        if report_type in ALLOWED_REPORT_TYPES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="report_type must be one of completeness/uniqueness/freshness/accuracy",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "report_type",
+                "allowed_values": sorted(ALLOWED_REPORT_TYPES),
+                "actual_value": report_type,
+            },
+        )
+
+    @staticmethod
+    def _validate_dataset_status(status: str | None) -> None:
+        if status is None:
+            return
+        if status in ALLOWED_DATASET_VERSION_STATUSES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="status must be one of uploaded/processing/ready/failed/archived",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "status",
+                "allowed_values": sorted(ALLOWED_DATASET_VERSION_STATUSES),
+                "actual_value": status,
+            },
+        )
+
+    @staticmethod
     def _to_dataset_list_item(dataset: Dataset) -> DatasetListItem:
+        current_version = getattr(dataset, "current_version", None)
+        status = current_version.status if current_version is not None else dataset.status
         return DatasetListItem(
             id=dataset.id,
             name=dataset.name,
             description=dataset.description,
-            status=dataset.status,
+            status=status,
             owner_id=dataset.owner_id,
             current_version_id=dataset.current_version_id,
             created_at=dataset.created_at,

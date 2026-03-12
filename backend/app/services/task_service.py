@@ -23,7 +23,12 @@ from app.schemas.task import TaskActionResponse, TaskDetail, TaskListItem, TaskL
 
 settings = get_settings()
 CANCELABLE = {"created", "queued", "running"}
+ALREADY_CANCELLED = {"cancel_requested", "cancelled"}
 RETRYABLE = {"failed", "cancelled"}
+ALLOWED_TASK_TYPES = frozenset({"preprocess", "training", "prediction"})
+ALLOWED_TASK_STATUSES = frozenset(
+    {"created", "queued", "running", "succeeded", "failed", "cancel_requested", "cancelled"}
+)
 
 
 @dataclass(slots=True)
@@ -44,6 +49,8 @@ class TaskService:
         status: str | None,
         session: AsyncSession | None = None,
     ) -> PaginatedResponse[TaskListItem]:
+        self._validate_task_type(task_type)
+        self._validate_task_status(status)
         if session is None:
             async with AsyncSessionLocal() as standalone_session:
                 return await self.list_tasks(
@@ -160,6 +167,29 @@ class TaskService:
                 status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
             )
 
+        if task.status in ALREADY_CANCELLED:
+            if audit is not None:
+                self._append_audit_log(
+                    session,
+                    audit=audit,
+                    action="cancel_task",
+                    resource_type="task_run",
+                    resource_id=str(task.id),
+                    details={
+                        "task_id": task.id,
+                        "task_type": task.task_type,
+                        "idempotent": True,
+                        "status": task.status,
+                    },
+                )
+                await session.commit()
+
+            return TaskActionResponse(
+                task_id=task.id,
+                status=task.status,
+                message="task already in cancel flow",
+            )
+
         if task.status not in CANCELABLE:
             raise BusinessException(
                 code=ERROR_CODES["VALIDATION_ERROR"].code,
@@ -188,7 +218,13 @@ class TaskService:
                 action="cancel_task",
                 resource_type="task_run",
                 resource_id=str(task.id),
-                details={"task_id": task.id, "task_type": task.task_type},
+                details={
+                    "task_id": task.id,
+                    "task_type": task.task_type,
+                    "idempotent": False,
+                    "from_status": prev_status,
+                    "to_status": next_status,
+                },
             )
 
         await session.commit()
@@ -265,7 +301,7 @@ class TaskService:
 
         new_task = TaskRun(
             task_type="preprocess",
-            business_type=old_task.business_type,
+            business_type="preprocess_job",
             queue_name=settings.celery_preprocess_queue,
             status="created",
             progress=0.0,
@@ -338,7 +374,7 @@ class TaskService:
 
         new_task = TaskRun(
             task_type="training",
-            business_type=old_task.business_type,
+            business_type="training_job",
             queue_name=settings.celery_training_queue,
             status="created",
             progress=0.0,
@@ -408,7 +444,7 @@ class TaskService:
 
         new_task = TaskRun(
             task_type="prediction",
-            business_type=old_task.business_type,
+            business_type="prediction_job",
             queue_name=settings.celery_prediction_queue,
             status="created",
             progress=0.0,
@@ -468,7 +504,17 @@ class TaskService:
     @staticmethod
     async def _update_business_status(session: AsyncSession, *, task: TaskRun, status: str) -> None:
         if task.task_type == "preprocess":
-            target = await session.get(PreprocessJob, task.business_id)
+            target = None
+            if task.business_id is not None:
+                target = await session.get(PreprocessJob, task.business_id)
+            # Backward compatibility: older preprocess tasks stored dataset_version_id
+            # in business_id, so we fallback to lookup by task_run_id.
+            if target is None:
+                target = (
+                    await session.execute(
+                        select(PreprocessJob).where(PreprocessJob.task_run_id == task.id).limit(1)
+                    )
+                ).scalar_one_or_none()
             if target is not None:
                 target.status = status
                 if status == "cancelled":
@@ -528,6 +574,42 @@ class TaskService:
                 user_agent=audit.user_agent,
                 details=safe_details,
             )
+        )
+
+    @staticmethod
+    def _validate_task_type(task_type: str | None) -> None:
+        if task_type is None:
+            return
+        if task_type in ALLOWED_TASK_TYPES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="task_type must be one of preprocess/training/prediction",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "task_type",
+                "allowed_values": sorted(ALLOWED_TASK_TYPES),
+                "actual_value": task_type,
+            },
+        )
+
+    @staticmethod
+    def _validate_task_status(status: str | None) -> None:
+        if status is None:
+            return
+        if status in ALLOWED_TASK_STATUSES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="status must be one of created/queued/running/succeeded/failed/cancel_requested/cancelled",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "status",
+                "allowed_values": sorted(ALLOWED_TASK_STATUSES),
+                "actual_value": status,
+            },
         )
 
     @staticmethod

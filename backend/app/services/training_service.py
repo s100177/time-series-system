@@ -30,6 +30,10 @@ from app.services.model_service import ModelService
 
 
 settings = get_settings()
+ALLOWED_TRAINING_JOB_STATUSES = frozenset(
+    {"created", "queued", "running", "succeeded", "failed", "cancel_requested", "cancelled"}
+)
+ALLOWED_MODEL_VERSION_STATUSES = frozenset({"draft", "training", "ready", "deprecated", "archived"})
 
 
 @dataclass(slots=True)
@@ -182,6 +186,7 @@ class TrainingService:
         *,
         session: AsyncSession | None = None,
     ) -> PaginatedResponse[TrainingJobListItem]:
+        self._validate_training_job_status(status)
         if session is None:
             async with AsyncSessionLocal() as standalone_session:
                 return await self.list_training_jobs(
@@ -217,6 +222,7 @@ class TrainingService:
         *,
         session: AsyncSession | None = None,
     ) -> PaginatedResponse[ModelVersionListItem]:
+        self._validate_model_version_status(status)
         if session is None:
             async with AsyncSessionLocal() as standalone_session:
                 return await self.list_model_versions(
@@ -282,6 +288,42 @@ class TrainingService:
 
     async def list_supported_models(self) -> list[ModelCatalogItem]:
         return await self.model_service.list_supported_models()
+
+    @staticmethod
+    def _validate_training_job_status(status: str | None) -> None:
+        if status is None:
+            return
+        if status in ALLOWED_TRAINING_JOB_STATUSES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="status must be one of created/queued/running/succeeded/failed/cancel_requested/cancelled",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "status",
+                "allowed_values": sorted(ALLOWED_TRAINING_JOB_STATUSES),
+                "actual_value": status,
+            },
+        )
+
+    @staticmethod
+    def _validate_model_version_status(status: str | None) -> None:
+        if status is None:
+            return
+        if status in ALLOWED_MODEL_VERSION_STATUSES:
+            return
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="status must be one of draft/training/ready/deprecated/archived",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details={
+                "field": "status",
+                "allowed_values": sorted(ALLOWED_MODEL_VERSION_STATUSES),
+                "actual_value": status,
+            },
+        )
 
     @staticmethod
     def _to_training_job_item(job: TrainingJob) -> TrainingJobListItem:

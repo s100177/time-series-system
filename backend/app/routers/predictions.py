@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,7 +87,16 @@ async def list_prediction_jobs(
     session: AsyncSession = Depends(get_async_session),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: Literal[
+        "created",
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancel_requested",
+        "cancelled",
+    ]
+    | None = Query(default=None, alias="status"),
 ) -> AppResponse[PaginatedResponse[PredictionJobListItem]]:
     data = await service.list_prediction_jobs(page=page, page_size=page_size, status=status_filter, session=session)
     data.request_id = request.state.request_id

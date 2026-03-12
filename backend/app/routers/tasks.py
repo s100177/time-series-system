@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,8 +28,17 @@ async def list_tasks(
     request: Request,
     _: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    task_type: str | None = Query(default=None),
-    status_filter: str | None = Query(default=None, alias="status"),
+    task_type: Literal["preprocess", "training", "prediction"] | None = Query(default=None),
+    status_filter: Literal[
+        "created",
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancel_requested",
+        "cancelled",
+    ]
+    | None = Query(default=None, alias="status"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> AppResponse[PaginatedResponse[TaskListItem]]:
@@ -60,7 +71,7 @@ async def get_task_logs(
     _: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    page_size: int = Query(default=50, ge=1, le=100),
 ) -> AppResponse[PaginatedResponse[TaskLogItem]]:
     data = await service.get_task_logs(task_id, page=page, page_size=page_size, session=session)
     data.request_id = request.state.request_id

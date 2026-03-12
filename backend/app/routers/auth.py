@@ -189,6 +189,13 @@ async def register(
 @router.post("/token", response_model=AppResponse[TokenResponse], deprecated=True)
 async def create_token_compat(
     request: Request,
+    session: AsyncSession = Depends(get_db_session),
 ) -> AppResponse[TokenResponse]:
     token = create_access_token({"sub": "api-user"})
+    await _write_audit_log(
+        session,
+        action="token_compat_issue",
+        request=request,
+        details={"subject": "api-user", "deprecated": True},
+    )
     return AppResponse(data=TokenResponse(access_token=token), request_id=request.state.request_id)

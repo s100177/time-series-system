@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,16 +31,24 @@ def _extract_ip(request: Request) -> str | None:
     return None
 
 
-def _parse_target_columns(raw: str) -> list[str]:
-    value = raw.strip()
-    if not value:
+def _parse_target_columns(raw_values: list[str]) -> list[str]:
+    values = [item.strip() for item in raw_values if item and item.strip()]
+    if not values:
         return []
-    if value.startswith("["):
-        parsed = json.loads(value)
-        if not isinstance(parsed, list):
-            raise ValueError("target_columns must be an array")
-        return [str(item).strip() for item in parsed if str(item).strip()]
-    return [item.strip() for item in value.split(",") if item.strip()]
+
+    # Backward compatibility: accept a single JSON array or CSV text field.
+    if len(values) == 1:
+        value = values[0]
+        if value.startswith("["):
+            parsed = json.loads(value)
+            if not isinstance(parsed, list):
+                raise ValueError("target_columns must be an array")
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        if "," in value:
+            return [item.strip() for item in value.split(",") if item.strip()]
+
+    # Preferred contract: repeated multipart fields, one value per target column.
+    return values
 
 
 @router.post(
@@ -53,7 +62,10 @@ async def upload_dataset(
     name: str = Form(...),
     description: str | None = Form(default=None),
     time_column: str = Form(...),
-    target_columns: str = Form(..., description="JSON array string or comma-separated values"),
+    target_columns: list[str] = Form(
+        ...,
+        description="Repeated field values, or a single JSON array/comma-separated string",
+    ),
     frequency: str = Form(...),
     claims: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
@@ -73,7 +85,7 @@ async def upload_dataset(
     )
 
     version = await service.create_dataset_with_file(session, file=file, metadata=metadata, audit=audit)
-    await service.trigger_preprocess(
+    preprocess_task = await service.trigger_preprocess(
         session,
         version_id=version.id,
         config=PreprocessConfigRequest(),
@@ -83,6 +95,7 @@ async def upload_dataset(
         data=DatasetUploadResponse(
             dataset_id=version.dataset_id,
             dataset_version_id=version.id,
+            preprocess_task_id=preprocess_task.task_id,
             status=version.status,
         ),
         request_id=request.state.request_id,
@@ -97,7 +110,9 @@ async def list_datasets(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     keyword: str | None = Query(default=None),
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: Literal["uploaded", "processing", "ready", "failed", "archived"] | None = Query(
+        default=None, alias="status"
+    ),
 ) -> AppResponse[PaginatedResponse[DatasetListItem]]:
     data = await service.list_datasets(
         session,

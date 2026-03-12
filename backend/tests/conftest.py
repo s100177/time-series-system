@@ -3,6 +3,7 @@ import asyncio
 import httpx
 import pytest
 
+from app.auth import create_access_token
 from app.celery_app import celery_app
 from app.main import app
 from app.services.store import InMemoryStore
@@ -35,6 +36,5 @@ async def client() -> httpx.AsyncClient:
 
 @pytest.fixture()
 async def auth_headers(client: httpx.AsyncClient) -> dict[str, str]:
-    response = await client.post("/api/v1/auth/token")
-    token = response.json()["data"]["access_token"]
+    token = create_access_token({"sub": "api-user"})
     return {"Authorization": f"Bearer {token}"}

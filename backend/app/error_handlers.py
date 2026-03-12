@@ -25,6 +25,9 @@ ERROR_CODES: dict[str, ErrorCode] = {
     "DATASET_VERSION_NOT_READY": ErrorCode(
         30004, "dataset version is not ready", status.HTTP_409_CONFLICT
     ),
+    "PREPROCESS_TASK_ACTIVE": ErrorCode(
+        30005, "preprocess task is already active for this dataset version", status.HTTP_409_CONFLICT
+    ),
     "MODEL_VERSION_NOT_READY": ErrorCode(40006, "model version is not ready", status.HTTP_409_CONFLICT),
     "INVALID_PREDICTION_INPUT_LENGTH": ErrorCode(
         50003, "prediction input length is invalid", status.HTTP_422_UNPROCESSABLE_CONTENT

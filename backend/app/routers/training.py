@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Body, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
@@ -19,7 +21,7 @@ from app.schemas.model import (
     TrainingJobDetail,
     TrainingJobListItem,
 )
-from app.services.model_service import ModelService
+from app.services.model_service import AuditContext as ModelAuditContext, ModelService
 from app.services.training_service import AuditContext, TrainingService
 
 
@@ -64,7 +66,16 @@ async def list_training_jobs(
     session: AsyncSession = Depends(get_async_session),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: Literal[
+        "created",
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancel_requested",
+        "cancelled",
+    ]
+    | None = Query(default=None, alias="status"),
 ) -> AppResponse[PaginatedResponse[TrainingJobListItem]]:
     data = await service.list_training_jobs(
         page=page,
@@ -104,7 +115,9 @@ async def list_model_versions(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     model_type: str | None = Query(default=None),
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: Literal["draft", "training", "ready", "deprecated", "archived"] | None = Query(
+        default=None, alias="status"
+    ),
 ) -> AppResponse[PaginatedResponse[ModelVersionListItem]]:
     data = await service.list_model_versions(
         page=page,
@@ -138,14 +151,18 @@ async def get_model_version(
 async def list_model_metrics(
     version_id: int,
     request: Request,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     metric_name: str | None = Query(default=None),
-    split_type: str | None = Query(default=None),
+    split_type: Literal["train", "val", "test"] | None = Query(default=None),
     _: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[ModelMetricListResponse]:
     """List metrics for a model version with optional filters."""
     data = await model_service.list_metrics(
         model_version_id=version_id,
+        page=page,
+        page_size=page_size,
         metric_name=metric_name,
         split_type=split_type,
         session=session,
@@ -162,10 +179,16 @@ async def create_model_metric(
     version_id: int,
     payload: ModelMetricCreate,
     request: Request,
-    _: UserClaims = Depends(get_current_user),
+    claims: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[ModelMetricRead]:
     """Create a new metric for a model version."""
+    audit = ModelAuditContext(
+        request_id=request.state.request_id,
+        user_id=claims.uid,
+        ip_address=_extract_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
     data = await model_service.create_metric(
         model_version_id=version_id,
         metric_name=payload.metric_name,
@@ -173,6 +196,7 @@ async def create_model_metric(
         split_type=payload.split_type,
         epoch=payload.epoch,
         labels=payload.labels,
+        audit=audit,
         session=session,
     )
     return AppResponse(data=data, request_id=request.state.request_id)
@@ -185,16 +209,22 @@ async def create_model_metric(
 )
 async def bulk_create_model_metrics(
     version_id: int,
-    payload: list[ModelMetricCreate],
+    payload: Annotated[list[ModelMetricCreate], Body(min_length=1, max_length=100)],
     request: Request,
-    _: UserClaims = Depends(get_current_user),
+    claims: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[ModelMetricListResponse]:
     """Bulk create metrics for a model version (e.g., training history)."""
+    audit = ModelAuditContext(
+        request_id=request.state.request_id,
+        user_id=claims.uid,
+        ip_address=_extract_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
     data = await model_service.bulk_create_metrics(
         model_version_id=version_id,
         metrics=payload,
+        audit=audit,
         session=session,
     )
     return AppResponse(data=data, request_id=request.state.request_id)
-

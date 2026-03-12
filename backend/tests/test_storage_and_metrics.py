@@ -5,16 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
-from app.error_handlers import BusinessException
+from app.error_handlers import BusinessException, ERROR_CODES
 from app.models.data_quality_report import DataQualityReport
 from app.models.dataset_version import DatasetVersion
 from app.models.model_metric import ModelMetric
 from app.models.model_version import ModelVersion
-from app.schemas.dataset import DataQualityReportCreate
 from app.schemas.model import ModelMetricCreate
 from app.services.dataset_service import DatasetService
 from app.services.model_service import ModelService
@@ -26,6 +25,7 @@ class FakeSession:
 
     def __init__(self):
         self.added: list[object] = []
+        self.executed_statements: list[object] = []
         self._next_id = 1
         self.commit = AsyncMock()
         self.flush = AsyncMock(side_effect=self._do_flush)
@@ -52,6 +52,7 @@ class FakeSession:
             obj.created_at = datetime.now(UTC)
 
     async def execute(self, stmt):
+        self.executed_statements.append(stmt)
         if self._execute_results:
             return self._execute_results.pop(0)
         return FakeScalarResult([])
@@ -78,6 +79,14 @@ class FakeScalarResult:
 
     def scalars(self):
         return SimpleNamespace(all=lambda: self._value if isinstance(self._value, list) else [])
+
+
+class GuardedSession(FakeSession):
+    async def execute(self, stmt):
+        raise AssertionError(f"execute should not run: {stmt}")
+
+    async def get(self, model, key):
+        raise AssertionError(f"get should not run: model={model}, key={key}")
 
 
 # ============== StorageService Tests ==============
@@ -193,73 +202,93 @@ async def test_get_storage_service_singleton() -> None:
 
 
 @pytest.mark.anyio
-async def test_model_service_list_metrics() -> None:
-    """Test listing model metrics."""
-    service = ModelService()
-    session = FakeSession()
-
-    now = datetime.now(UTC)
-    metric1 = ModelMetric(
-        id=1,
-        model_version_id=10,
-        metric_name="mse",
-        metric_value=0.05,
-        split_type="test",
-        epoch=5,
-        created_at=now,
-    )
-    metric2 = ModelMetric(
-        id=2,
-        model_version_id=10,
-        metric_name="mae",
-        metric_value=0.03,
-        split_type="test",
-        epoch=5,
-        created_at=now,
-    )
-    session._execute_results = [
-        FakeScalarResult([metric1, metric2]),
-        FakeScalarResult(2),
-    ]
-
-    result = await service.list_metrics(model_version_id=10, session=session)
-
-    assert result.total == 2
-    assert len(result.metrics) == 2
-    assert result.metrics[0].metric_name == "mse"
-    assert result.metrics[1].metric_name == "mae"
-
-
-@pytest.mark.anyio
-async def test_model_service_list_metrics_with_filters() -> None:
-    """Test listing model metrics with filters."""
+async def test_model_service_list_metrics_returns_filtered_paginated_result() -> None:
     service = ModelService()
     session = FakeSession()
 
     now = datetime.now(UTC)
     metric = ModelMetric(
-        id=1,
+        id=3,
         model_version_id=10,
         metric_name="mse",
         metric_value=0.05,
         split_type="test",
-        epoch=5,
+        epoch=2,
         created_at=now,
     )
-    session._execute_results = [
-        FakeScalarResult([metric]),
-        FakeScalarResult(1),
-    ]
+    session._execute_results = [FakeScalarResult([metric]), FakeScalarResult(1)]
 
     result = await service.list_metrics(
         model_version_id=10,
+        page=2,
+        page_size=5,
         metric_name="mse",
         split_type="test",
         session=session,
     )
 
     assert result.total == 1
+    assert result.page == 2
+    assert result.page_size == 5
     assert len(result.metrics) == 1
+    assert result.metrics[0].metric_name == "mse"
+    assert result.metrics[0].split_type == "test"
+    assert len(session.executed_statements) == 2
+
+
+@pytest.mark.anyio
+async def test_model_service_list_metrics_rejects_invalid_split_type_before_db_access() -> None:
+    service = ModelService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_metrics(model_version_id=10, split_type="invalid", session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_model_service_create_metric_rejects_invalid_split_type_before_db_access() -> None:
+    service = ModelService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.create_metric(
+            model_version_id=10,
+            metric_name="mse",
+            metric_value=0.1,
+            split_type="invalid",
+            session=session,
+        )
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+    assert session.commit.await_count == 0
+    assert len(session.added) == 0
+
+
+@pytest.mark.anyio
+async def test_model_service_bulk_create_metrics_rejects_invalid_split_type_before_db_access() -> None:
+    service = ModelService()
+    session = GuardedSession()
+
+    invalid_metric = SimpleNamespace(
+        metric_name="mse",
+        metric_value=0.1,
+        split_type="invalid",
+        epoch=1,
+        labels=None,
+    )
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.bulk_create_metrics(
+            model_version_id=10,
+            metrics=[invalid_metric],  # type: ignore[arg-type]
+            session=session,
+        )
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+    assert session.commit.await_count == 0
+    assert len(session.added) == 0
 
 
 @pytest.mark.anyio
@@ -375,78 +404,99 @@ async def test_model_service_bulk_create_metrics() -> None:
 
     result = await service.bulk_create_metrics(model_version_id=10, metrics=metrics, session=session)
 
-    assert len(result) == 3
+    assert result.total == 3
+    assert result.page == 1
+    assert result.page_size == 3
+    assert len(result.metrics) == 3
     assert len(session.added) == 3
     assert all(isinstance(m, ModelMetric) for m in session.added)
+
+
+@pytest.mark.anyio
+async def test_model_service_bulk_create_metrics_rejects_payload_outside_1_to_100() -> None:
+    service = ModelService()
+    session = FakeSession()
+
+    with pytest.raises(BusinessException) as empty_exc:
+        await service.bulk_create_metrics(model_version_id=10, metrics=[], session=session)
+
+    assert empty_exc.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+    assert session.commit.await_count == 0
+
+    over_limit_payload = [
+        ModelMetricCreate(metric_name="mse", metric_value=0.1 + i * 0.001, split_type="train", epoch=i)
+        for i in range(101)
+    ]
+    with pytest.raises(BusinessException) as over_limit_exc:
+        await service.bulk_create_metrics(model_version_id=10, metrics=over_limit_payload, session=session)
+
+    assert over_limit_exc.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+    assert session.commit.await_count == 0
 
 
 # ============== DatasetService DataQualityReport Tests ==============
 
 
 @pytest.mark.anyio
-async def test_dataset_service_list_quality_reports() -> None:
-    """Test listing data quality reports."""
-    service = DatasetService()
-    session = FakeSession()
-
-    now = datetime.now(UTC)
-    report1 = DataQualityReport(
-        id=1,
-        dataset_version_id=10,
-        report_type="completeness",
-        overall_score=0.95,
-        metrics={"missing_rate": 0.05},
-        created_at=now,
-    )
-    report2 = DataQualityReport(
-        id=2,
-        dataset_version_id=10,
-        report_type="uniqueness",
-        overall_score=0.98,
-        metrics={"duplicate_rate": 0.02},
-        created_at=now,
-    )
-    session._execute_results = [
-        FakeScalarResult([report1, report2]),
-        FakeScalarResult(2),
-    ]
-
-    result = await service.list_quality_reports(dataset_version_id=10, session=session)
-
-    assert result.total == 2
-    assert len(result.reports) == 2
-    assert result.reports[0].report_type == "completeness"
-    assert result.reports[1].report_type == "uniqueness"
-
-
-@pytest.mark.anyio
-async def test_dataset_service_list_quality_reports_with_filter() -> None:
-    """Test listing data quality reports with filter."""
+async def test_dataset_service_list_quality_reports_returns_filtered_paginated_result() -> None:
     service = DatasetService()
     session = FakeSession()
 
     now = datetime.now(UTC)
     report = DataQualityReport(
-        id=1,
+        id=4,
         dataset_version_id=10,
         report_type="completeness",
-        overall_score=0.95,
-        metrics={"missing_rate": 0.05},
+        overall_score=0.93,
+        metrics={"missing_rate": 0.07},
         created_at=now,
     )
-    session._execute_results = [
-        FakeScalarResult([report]),
-        FakeScalarResult(1),
-    ]
+    session._execute_results = [FakeScalarResult([report]), FakeScalarResult(1)]
 
     result = await service.list_quality_reports(
         dataset_version_id=10,
+        page=3,
+        page_size=2,
         report_type="completeness",
         session=session,
     )
 
     assert result.total == 1
+    assert result.page == 3
+    assert result.page_size == 2
     assert len(result.reports) == 1
+    assert result.reports[0].report_type == "completeness"
+    assert result.reports[0].metrics == {"missing_rate": 0.07}
+    assert len(session.executed_statements) == 2
+
+
+@pytest.mark.anyio
+async def test_dataset_service_list_quality_reports_rejects_invalid_report_type_before_db_access() -> None:
+    service = DatasetService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.list_quality_reports(dataset_version_id=10, report_type="invalid", session=session)
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+
+
+@pytest.mark.anyio
+async def test_dataset_service_create_quality_report_rejects_invalid_report_type_before_db_access() -> None:
+    service = DatasetService()
+    session = GuardedSession()
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.create_quality_report(
+            dataset_version_id=10,
+            report_type="invalid",
+            metrics={"missing_rate": 0.1},
+            session=session,
+        )
+
+    assert exc_info.value.code == ERROR_CODES["VALIDATION_ERROR"].code
+    assert session.commit.await_count == 0
+    assert len(session.added) == 0
 
 
 @pytest.mark.anyio

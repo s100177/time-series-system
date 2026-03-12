@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -84,13 +86,17 @@ async def get_quality_report(
 async def list_quality_reports(
     version_id: int,
     request: Request,
-    report_type: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    report_type: Literal["completeness", "uniqueness", "freshness", "accuracy"] | None = Query(default=None),
     _: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[DataQualityReportListResponse]:
     """List quality reports for a dataset version with optional filters."""
     data = await service.list_quality_reports(
         dataset_version_id=version_id,
+        page=page,
+        page_size=page_size,
         report_type=report_type,
         session=session,
     )
@@ -106,10 +112,16 @@ async def create_quality_report(
     version_id: int,
     payload: DataQualityReportCreate,
     request: Request,
-    _: UserClaims = Depends(get_current_user),
+    claims: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[DataQualityReportRead]:
     """Create a new quality report for a dataset version."""
+    audit = AuditContext(
+        request_id=request.state.request_id,
+        user_id=claims.uid,
+        ip_address=_extract_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
     data = await service.create_quality_report(
         dataset_version_id=version_id,
         report_type=payload.report_type,
@@ -119,6 +131,7 @@ async def create_quality_report(
         recommendations=payload.recommendations,
         row_count=payload.row_count,
         analyzed_columns=payload.analyzed_columns,
+        audit=audit,
         session=session,
     )
     return AppResponse(data=data, request_id=request.state.request_id)

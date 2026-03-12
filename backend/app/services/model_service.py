@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
+from typing import Any
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.error_handlers import BusinessException, ERROR_CODES
+from app.models.audit_log import AuditLog
 from app.models.model_metric import ModelMetric
 from app.models.model_version import ModelVersion
 from app.schemas.model import (
@@ -18,6 +23,17 @@ from app.schemas.model import (
     ModelRead,
 )
 from app.services.store import InMemoryStore
+
+
+ALLOWED_SPLIT_TYPES = frozenset({"train", "val", "test"})
+
+
+@dataclass(slots=True)
+class AuditContext:
+    request_id: str
+    user_id: int | None
+    ip_address: str | None
+    user_agent: str | None
 
 
 class ModelService:
@@ -93,6 +109,8 @@ class ModelService:
     async def list_metrics(
         self,
         model_version_id: int,
+        page: int = 1,
+        page_size: int = 20,
         metric_name: str | None = None,
         split_type: str | None = None,
         session: AsyncSession | None = None,
@@ -101,6 +119,8 @@ class ModelService:
 
         Args:
             model_version_id: Model version ID to filter by
+            page: Page number, starting from 1
+            page_size: Number of rows per page
             metric_name: Optional metric name filter (e.g., "mse", "mae")
             split_type: Optional split type filter (train/val/test)
             session: Optional database session
@@ -108,6 +128,7 @@ class ModelService:
         Returns:
             ModelMetricListResponse with filtered metrics
         """
+        self._validate_split_type(split_type)
         close_session = False
         if session is None:
             session = AsyncSessionLocal()
@@ -121,7 +142,11 @@ class ModelService:
             if split_type:
                 stmt = stmt.where(ModelMetric.split_type == split_type)
 
-            stmt = stmt.order_by(ModelMetric.created_at.desc())
+            stmt = (
+                stmt.order_by(ModelMetric.created_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
 
             result = await session.execute(stmt)
             metrics = result.scalars().all()
@@ -140,6 +165,8 @@ class ModelService:
 
             return ModelMetricListResponse(
                 metrics=[self._to_metric_read(m) for m in metrics],
+                page=page,
+                page_size=page_size,
                 total=total,
             )
         finally:
@@ -182,6 +209,7 @@ class ModelService:
         split_type: str | None = None,
         epoch: int | None = None,
         labels: dict | None = None,
+        audit: AuditContext | None = None,
         session: AsyncSession | None = None,
     ) -> ModelMetricRead:
         """Create a new model metric.
@@ -201,6 +229,7 @@ class ModelService:
         Raises:
             BusinessException: If model version not found
         """
+        self._validate_split_type(split_type)
         close_session = False
         if session is None:
             session = AsyncSessionLocal()
@@ -226,6 +255,21 @@ class ModelService:
             )
             session.add(metric)
             await session.flush()
+            if audit is not None:
+                self._append_audit_log(
+                    session,
+                    audit=audit,
+                    action="create_model_metric",
+                    resource_type="model_version",
+                    resource_id=str(model_version_id),
+                    details={
+                        "model_version_id": model_version_id,
+                        "metric_name": metric_name,
+                        "split_type": split_type,
+                        "epoch": epoch,
+                    },
+                )
+            await session.commit()
             await session.refresh(metric)
 
             return self._to_metric_read(metric)
@@ -237,8 +281,9 @@ class ModelService:
         self,
         model_version_id: int,
         metrics: list[ModelMetricCreate],
+        audit: AuditContext | None = None,
         session: AsyncSession | None = None,
-    ) -> list[ModelMetricRead]:
+    ) -> ModelMetricListResponse:
         """Bulk create model metrics.
 
         Useful for recording training history with multiple metrics per epoch.
@@ -249,17 +294,28 @@ class ModelService:
             session: Optional database session
 
         Returns:
-            List of ModelMetricRead for created metrics
+            ModelMetricListResponse containing created metrics and total
 
         Raises:
             BusinessException: If model version not found
         """
+        for index, metric in enumerate(metrics):
+            self._validate_split_type(metric.split_type, index=index)
+
         close_session = False
         if session is None:
             session = AsyncSessionLocal()
             close_session = True
 
         try:
+            if len(metrics) == 0 or len(metrics) > 100:
+                raise BusinessException(
+                    code=ERROR_CODES["VALIDATION_ERROR"].code,
+                    message="bulk metrics payload size must be between 1 and 100",
+                    status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+                    details={"min_items": 1, "max_items": 100, "actual_items": len(metrics)},
+                )
+
             # Verify model version exists
             model_version = await session.get(ModelVersion, model_version_id)
             if model_version is None:
@@ -283,13 +339,80 @@ class ModelService:
                 created_metrics.append(metric)
 
             await session.flush()
+            if audit is not None:
+                self._append_audit_log(
+                    session,
+                    audit=audit,
+                    action="bulk_create_model_metrics",
+                    resource_type="model_version",
+                    resource_id=str(model_version_id),
+                    details={
+                        "model_version_id": model_version_id,
+                        "metrics_count": len(metrics),
+                    },
+                )
+            await session.commit()
             for m in created_metrics:
                 await session.refresh(m)
 
-            return [self._to_metric_read(m) for m in created_metrics]
+            metric_reads = [self._to_metric_read(m) for m in created_metrics]
+            return ModelMetricListResponse(
+                metrics=metric_reads,
+                page=1,
+                page_size=len(metric_reads),
+                total=len(metric_reads),
+            )
         finally:
             if close_session:
                 await session.close()
+
+    @staticmethod
+    def _append_audit_log(
+        session: AsyncSession,
+        *,
+        audit: AuditContext,
+        action: str,
+        resource_type: str,
+        resource_id: str | None,
+        details: dict[str, Any] | None,
+    ) -> None:
+        safe_details = None
+        if details is not None:
+            safe_details = json.loads(json.dumps(details, default=str))
+        session.add(
+            AuditLog(
+                user_id=audit.user_id,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                request_id=audit.request_id,
+                ip_address=audit.ip_address,
+                user_agent=audit.user_agent,
+                details=safe_details,
+            )
+        )
+
+    @staticmethod
+    def _validate_split_type(split_type: str | None, *, index: int | None = None) -> None:
+        if split_type is None:
+            return
+        if split_type in ALLOWED_SPLIT_TYPES:
+            return
+
+        details: dict[str, Any] = {
+            "field": "split_type",
+            "allowed_values": sorted(ALLOWED_SPLIT_TYPES),
+            "actual_value": split_type,
+        }
+        if index is not None:
+            details["index"] = index
+
+        raise BusinessException(
+            code=ERROR_CODES["VALIDATION_ERROR"].code,
+            message="split_type must be one of train/val/test",
+            status_code=ERROR_CODES["VALIDATION_ERROR"].http_status,
+            details=details,
+        )
 
     @staticmethod
     def _to_metric_read(metric: ModelMetric) -> ModelMetricRead:
