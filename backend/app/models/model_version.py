@@ -39,3 +39,8 @@ class ModelVersion(Base):
         foreign_keys=[training_job_id],
     )
     prediction_jobs: Mapped[list["PredictionJob"]] = relationship(back_populates="model_version")
+    metrics: Mapped[list["ModelMetric"]] = relationship(
+        "ModelMetric",
+        back_populates="model_version",
+        cascade="all, delete-orphan",
+    )

@@ -43,3 +43,8 @@ class DatasetVersion(Base):
     preprocess_jobs: Mapped[list["PreprocessJob"]] = relationship(back_populates="dataset_version")
     training_jobs: Mapped[list["TrainingJob"]] = relationship(back_populates="dataset_version")
     prediction_jobs: Mapped[list["PredictionJob"]] = relationship(back_populates="dataset_version")
+    quality_reports: Mapped[list["DataQualityReport"]] = relationship(
+        "DataQualityReport",
+        back_populates="dataset_version",
+        cascade="all, delete-orphan",
+    )
