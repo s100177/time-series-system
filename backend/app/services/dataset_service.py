@@ -15,12 +15,16 @@ from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.error_handlers import BusinessException, ERROR_CODES
 from app.models.audit_log import AuditLog
+from app.models.data_quality_report import DataQualityReport
 from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersion
 from app.models.preprocess_job import PreprocessJob
 from app.models.task_run import TaskRun
 from app.schemas.common import PaginatedResponse
 from app.schemas.dataset import (
+    DataQualityReportCreate,
+    DataQualityReportListResponse,
+    DataQualityReportRead,
     DatasetListItem,
     DatasetPreviewResponse,
     DatasetQualityReportResponse,
@@ -335,6 +339,21 @@ class DatasetService:
         *,
         version_id: int,
     ) -> DatasetQualityReportResponse:
+        """Get quality report for a dataset version.
+
+        First tries to get from DataQualityReport table (new), falls back to
+        PreprocessJob.output_summary (legacy) for backward compatibility.
+
+        Args:
+            session: Database session
+            version_id: Dataset version ID
+
+        Returns:
+            DatasetQualityReportResponse
+
+        Raises:
+            BusinessException: If no quality report found
+        """
         version = await session.get(DatasetVersion, version_id)
         if version is None:
             raise BusinessException(
@@ -343,6 +362,24 @@ class DatasetService:
                 status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
             )
 
+        # Try new DataQualityReport table first
+        row = await session.execute(
+            select(DataQualityReport)
+            .where(DataQualityReport.dataset_version_id == version_id)
+            .order_by(DataQualityReport.created_at.desc())
+            .limit(1)
+        )
+        report = row.scalar_one_or_none()
+
+        if report is not None:
+            # Return from new table
+            return DatasetQualityReportResponse(
+                dataset_version_id=version_id,
+                report=report.metrics,
+                generated_at=report.created_at,
+            )
+
+        # Fallback to legacy PreprocessJob.output_summary
         row = await session.execute(
             select(PreprocessJob)
             .where(PreprocessJob.dataset_version_id == version_id)
@@ -361,6 +398,169 @@ class DatasetService:
             dataset_version_id=version_id,
             report=job.output_summary,
             generated_at=job.finished_at,
+        )
+
+    # DataQualityReport CRUD operations
+
+    async def list_quality_reports(
+        self,
+        dataset_version_id: int,
+        report_type: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> DataQualityReportListResponse:
+        """List data quality reports with optional filters.
+
+        Args:
+            dataset_version_id: Dataset version ID to filter by
+            report_type: Optional report type filter (completeness/uniqueness/freshness/accuracy)
+            session: Optional database session
+
+        Returns:
+            DataQualityReportListResponse with filtered reports
+        """
+        close_session = False
+        if session is None:
+            session = AsyncSessionLocal()
+            close_session = True
+
+        try:
+            stmt = select(DataQualityReport).where(
+                DataQualityReport.dataset_version_id == dataset_version_id
+            )
+
+            if report_type:
+                stmt = stmt.where(DataQualityReport.report_type == report_type)
+
+            stmt = stmt.order_by(DataQualityReport.created_at.desc())
+
+            result = await session.execute(stmt)
+            reports = result.scalars().all()
+
+            # Get total count
+            count_stmt = select(func.count(DataQualityReport.id)).where(
+                DataQualityReport.dataset_version_id == dataset_version_id
+            )
+            if report_type:
+                count_stmt = count_stmt.where(DataQualityReport.report_type == report_type)
+
+            total_result = await session.execute(count_stmt)
+            total = total_result.scalar_one()
+
+            return DataQualityReportListResponse(
+                reports=[self._to_quality_report_read(r) for r in reports],
+                total=total,
+            )
+        finally:
+            if close_session:
+                await session.close()
+
+    async def get_quality_report_by_id(
+        self,
+        report_id: int,
+        session: AsyncSession | None = None,
+    ) -> DataQualityReportRead | None:
+        """Get a single data quality report by ID.
+
+        Args:
+            report_id: Report ID
+            session: Optional database session
+
+        Returns:
+            DataQualityReportRead or None if not found
+        """
+        close_session = False
+        if session is None:
+            session = AsyncSessionLocal()
+            close_session = True
+
+        try:
+            report = await session.get(DataQualityReport, report_id)
+            if report is None:
+                return None
+            return self._to_quality_report_read(report)
+        finally:
+            if close_session:
+                await session.close()
+
+    async def create_quality_report(
+        self,
+        dataset_version_id: int,
+        report_type: str,
+        metrics: dict,
+        overall_score: float | None = None,
+        issues: dict | None = None,
+        recommendations: dict | None = None,
+        row_count: int | None = None,
+        analyzed_columns: list[str] | None = None,
+        session: AsyncSession | None = None,
+    ) -> DataQualityReportRead:
+        """Create a new data quality report.
+
+        Args:
+            dataset_version_id: Dataset version ID
+            report_type: Report type (completeness/uniqueness/freshness/accuracy)
+            metrics: Detailed quality metrics dict
+            overall_score: Optional overall quality score (0-1)
+            issues: Optional detected issues dict
+            recommendations: Optional suggested fixes dict
+            row_count: Optional total rows analyzed
+            analyzed_columns: Optional columns included in analysis
+            session: Optional database session
+
+        Returns:
+            DataQualityReportRead for the created report
+
+        Raises:
+            BusinessException: If dataset version not found
+        """
+        close_session = False
+        if session is None:
+            session = AsyncSessionLocal()
+            close_session = True
+
+        try:
+            # Verify dataset version exists
+            version = await session.get(DatasetVersion, dataset_version_id)
+            if version is None:
+                raise BusinessException(
+                    code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                    message=f"dataset version {dataset_version_id} does not exist",
+                    status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+                )
+
+            report = DataQualityReport(
+                dataset_version_id=dataset_version_id,
+                report_type=report_type,
+                overall_score=overall_score,
+                metrics=metrics,
+                issues=issues,
+                recommendations=recommendations,
+                row_count=row_count,
+                analyzed_columns=analyzed_columns,
+            )
+            session.add(report)
+            await session.flush()
+            await session.refresh(report)
+
+            return self._to_quality_report_read(report)
+        finally:
+            if close_session:
+                await session.close()
+
+    @staticmethod
+    def _to_quality_report_read(report: DataQualityReport) -> DataQualityReportRead:
+        """Convert DataQualityReport model to DataQualityReportRead schema."""
+        return DataQualityReportRead(
+            id=report.id,
+            dataset_version_id=report.dataset_version_id,
+            report_type=report.report_type,
+            overall_score=report.overall_score,
+            metrics=report.metrics,
+            issues=report.issues,
+            recommendations=report.recommendations,
+            row_count=report.row_count,
+            analyzed_columns=report.analyzed_columns,
+            created_at=report.created_at,
         )
 
     @staticmethod

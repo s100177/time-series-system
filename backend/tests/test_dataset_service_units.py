@@ -218,6 +218,7 @@ async def test_dataset_service_list_get_quality_and_preprocess(monkeypatch: pyte
         FakeScalarResult(1),
         FakeScalarResult([dataset]),
         FakeScalarResult(dataset),
+        FakeScalarResult(None),  # DataQualityReport query returns None (fallback to PreprocessJob)
         FakeScalarResult(SimpleNamespace(output_summary={"rows": 2}, finished_at=now)),
     ]
 

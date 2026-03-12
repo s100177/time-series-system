@@ -92,3 +92,33 @@ class ModelVersionListItem(BaseModel):
 
 class ModelVersionDetail(ModelVersionListItem):
     train_metrics_snapshot: dict[str, Any] | None = None
+
+
+class ModelMetricCreate(BaseModel):
+    """Schema for creating a model metric."""
+
+    metric_name: str = Field(min_length=1, max_length=64)
+    metric_value: float = Field(...)
+    split_type: Literal["train", "val", "test"] | None = None
+    epoch: int | None = Field(default=None, ge=0)
+    labels: dict[str, Any] | None = None
+
+
+class ModelMetricRead(BaseModel):
+    """Schema for reading a model metric."""
+
+    id: int
+    model_version_id: int
+    metric_name: str
+    metric_value: float
+    split_type: str | None = None
+    epoch: int | None = None
+    labels: dict[str, Any] | None = None
+    created_at: datetime
+
+
+class ModelMetricListResponse(BaseModel):
+    """Schema for listing model metrics."""
+
+    metrics: list[ModelMetricRead]
+    total: int

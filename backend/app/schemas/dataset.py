@@ -104,3 +104,37 @@ class DatasetQualityReportResponse(BaseModel):
     dataset_version_id: int
     report: dict[str, Any]
     generated_at: datetime | None = None
+
+
+class DataQualityReportCreate(BaseModel):
+    """Schema for creating a data quality report."""
+
+    report_type: str = Field(min_length=1, max_length=64)
+    overall_score: float | None = Field(default=None, ge=0, le=1)
+    metrics: dict[str, Any]
+    issues: dict[str, Any] | None = None
+    recommendations: dict[str, Any] | None = None
+    row_count: int | None = None
+    analyzed_columns: list[str] | None = None
+
+
+class DataQualityReportRead(BaseModel):
+    """Schema for reading a data quality report."""
+
+    id: int
+    dataset_version_id: int
+    report_type: str
+    overall_score: float | None
+    metrics: dict[str, Any]
+    issues: dict[str, Any] | None = None
+    recommendations: dict[str, Any] | None = None
+    row_count: int | None = None
+    analyzed_columns: list[str] | None = None
+    created_at: datetime
+
+
+class DataQualityReportListResponse(BaseModel):
+    """Schema for listing data quality reports."""
+
+    reports: list[DataQualityReportRead]
+    total: int
