@@ -99,12 +99,38 @@ async def test_auth_login_rejects_invalid_credentials() -> None:
     )
     session = FakeSession(user)
 
-    with pytest.raises(Exception):
+    with pytest.raises(BusinessException) as exc_info:
         await auth_router.login(
             _request(),
             LoginRequest(email="user@example.com", password="wrong"),
             session=session,
         )
+    assert exc_info.value.code == 20001
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.message == "invalid email or password"
+
+
+@pytest.mark.anyio
+async def test_auth_login_rejects_corrupted_password_hash() -> None:
+    user = User(
+        id=1,
+        email="user@example.com",
+        hashed_password="pbkdf2_sha256$bad*$bad*",
+        role="admin",
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
+    session = FakeSession(user)
+
+    with pytest.raises(BusinessException) as exc_info:
+        await auth_router.login(
+            _request(),
+            LoginRequest(email="user@example.com", password="secret"),
+            session=session,
+        )
+    assert exc_info.value.code == 20001
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.message == "invalid email or password"
 
 
 @pytest.mark.anyio

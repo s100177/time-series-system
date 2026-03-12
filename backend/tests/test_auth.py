@@ -103,7 +103,7 @@ async def test_login_rejects_invalid_password(client: httpx.AsyncClient) -> None
         assert response.status_code == 401
         payload = response.json()
         assert payload["code"] == 20001
-        assert payload["message"] == "invalid credentials"
+        assert payload["message"] == "invalid email or password"
         assert payload["data"] is None
         assert payload["request_id"]
     finally:

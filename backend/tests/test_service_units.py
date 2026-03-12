@@ -118,7 +118,7 @@ async def test_training_service_create_job_success(monkeypatch: pytest.MonkeyPat
     audit = TrainingAuditContext("req-1", 9, "127.0.0.1", "pytest")
 
     async def fake_supported_models():
-        return [SimpleNamespace(key="informer"), SimpleNamespace(key="autoformer")]
+        return [SimpleNamespace(model_type="informer"), SimpleNamespace(model_type="autoformer")]
 
     fake_async_result = SimpleNamespace(id="celery-training-1")
 
@@ -183,7 +183,7 @@ async def test_prediction_service_realtime_predict_success(monkeypatch: pytest.M
 
     response = await service.realtime_predict(
         model_version_id=8,
-        series=[{"ts": "2026-03-10T00:00:00Z", "values": {"load": 10.0}}],
+        series=[{"timestamp": "2026-03-10T00:00:00Z", "values": {"load": 10.0}}],
         predict_config={"horizon": 1},
         session=session,
         audit=audit,
@@ -207,7 +207,7 @@ async def test_prediction_service_maps_short_input_error(monkeypatch: pytest.Mon
     with pytest.raises(BusinessException) as exc:
         await service.realtime_predict(
             model_version_id=8,
-            series=[{"ts": "2026-03-10T00:00:00Z", "values": {"load": 10.0}}],
+            series=[{"timestamp": "2026-03-10T00:00:00Z", "values": {"load": 10.0}}],
             predict_config={},
             session=session,
         )
