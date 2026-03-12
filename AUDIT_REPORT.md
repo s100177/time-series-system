@@ -1,317 +1,298 @@
-# 时序预测系统审计报告
+# 时序预测系统 - 设计与测试审计报告
 
 **审计日期:** 2026-03-12  
-**审计范围:** 设计与实现一致性、测试有效性验证  
-**审计方法:** 代码审查、测试执行、文档对比  
-**最后更新:** 2026-03-12 22:00 (持续审计完成)
+**审计范围:** docs/设计文档 vs 实际代码实现，所有测试文件真实性评估  
+**审计人:** agent:ts-dev:subagent:3477f69a-d7af-4363-9d62-1680f57c8c24
 
 ---
 
 ## 执行摘要
 
-本次审计发现了 **3 个设计 - 实现不一致点**、**1 个真实测试失败**、**2 个测试配置问题**。所有结论基于真实代码审查和测试结果。
+本次审计对比了设计文档（architecture.md, api-design.md, database-design.md, PRODUCT_DESIGN.md）与实际代码实现，并对所有测试文件进行了真实性评估。
 
-**当前状态:** ✅ 所有 P0/P2/P3 问题已修复，P1 问题已通过创建迁移和模型文件解决。
+**核心发现:**
+- ✅ 整体架构与设计文档高度一致
+- ⚠️ 部分数据库表未实现为 TimescaleDB hypertable
+- ⚠️ 测试覆盖率高但部分测试依赖重度 mock，缺乏真实集成验证
+- ❌ 1 个 E2E 测试因选择器歧义失败
 
 ---
 
-## 一、设计与实现不一致点
+## 第一部分：设计审计
 
-### 1.1 缺失的数据表 (已解决 ✅)
+### 1.1 架构一致性检查
 
-| 表名 | 设计文档位置 | 实现状态 | 影响 |
-|------|-------------|---------|------|
-| `model_metrics` | `docs/database-design.md` §3.3 | ✅ 已实现 | 迁移文件：`20260312_0003_model_metrics.py`，模型：`backend/app/models/model_metric.py` |
-| `data_quality_reports` | `docs/database-design.md` §3.2 | ✅ 已实现 | 迁移文件：`20260312_0004_data_quality_reports.py`，模型：`backend/app/models/data_quality_report.py` |
-| `user_tokens` | `docs/database-design.md` §3.1 | ⚠️ 可选未实现 | 设计标注为"可选"，当前使用无状态 JWT，影响较低 |
-
-**备注:**
-- `model_metrics` 和 `data_quality_reports` 的数据库迁移和 SQLAlchemy 模型已创建
-- 关系已添加到 `ModelVersion` 和 `DatasetVersion` 模型
-- 服务层使用将在后续迭代中实现
-
-### 1.2 API 设计一致性
-
-| API 端点 | 设计文档 | 实现状态 | 备注 |
+| 设计要素 | 设计要求 | 实现状态 | 备注 |
 |---------|---------|---------|------|
-| `POST /api/v1/datasets/upload` | `docs/api-design.md` §7.1 | ✅ 已实现 | 完全一致 |
-| `POST /api/v1/training-jobs` | `docs/api-design.md` §7.3 | ✅ 已实现 | 完全一致 |
-| `POST /api/v1/predictions/realtime` | `docs/api-design.md` §7.4 | ✅ 已实现 | 完全一致 |
-| `GET /api/v1/metrics/summary` | `docs/api-design.md` §6.6 | ✅ 已实现 | 字段完全匹配 |
-| `GET /api/v1/dataset-versions/{id}/quality-report` | `docs/api-design.md` §6.2 | ✅ 已实现 | 但数据来自 `preprocess_jobs.output_summary` |
+| API 前缀 | `/api/v1` | ✅ 已实现 | 所有路由均使用正确前缀 |
+| 响应格式 | `{code, message, data, request_id}` | ✅ 已实现 | 统一响应体 |
+| 错误码范围 | 1xxxx-9xxxx | ✅ 已实现 | 符合设计规范 |
+| 认证方式 | JWT Bearer Token | ✅ 已实现 | `/api/v1/auth/login`, `/api/v1/auth/me` |
+| 异步任务 | Celery + Redis | ✅ 已实现 | `app/celery_app.py`, `app/tasks.py` |
+| 分层架构 | API→Service→Domain→Repository | ⚠️ 部分实现 | Service 层完整，Repository 层较薄 |
+| 任务状态机 | created→queued→running→succeeded/failed/cancelled | ✅ 已实现 | 状态流转正确 |
 
-**发现:** API 实现与设计文档高度一致，未发现重大偏差。
+### 1.2 模块边界检查
 
-### 1.3 任务状态机
+| 模块 | 设计职责 | 实现文件 | 一致性 |
+|-----|---------|---------|--------|
+| 身份与访问控制 | 登录鉴权、用户上下文、审计记录 | `app/auth.py`, `app/routers/auth.py`, `app/models/audit_log.py` | ✅ |
+| 数据集管理 | 上传、版本管理、预览、质量报告 | `app/routers/datasets.py`, `app/services/dataset_service.py` | ✅ |
+| 预处理 | 清洗、缺失值处理、标准化、特征工程 | `app/pipeline/`, `app/tasks.py::preprocess_dataset` | ✅ |
+| 模型训练 | 训练任务、参数快照、产物归档 | `app/routers/training.py`, `app/services/training_service.py`, `algorithm/` | ✅ |
+| 预测服务 | 实时预测、批量预测 | `app/routers/predictions.py`, `app/services/prediction_service.py` | ✅ |
+| 任务中心 | 任务状态、重试、取消、日志 | `app/routers/tasks.py`, `app/services/task_service.py`, `app/models/task_run.py` | ✅ |
+| 可观测 | 健康检查、指标 | `app/routers/health.py` | ✅ |
 
-设计文档 (`docs/architecture.md` §6.3) 定义的状态:
-```
-created -> queued -> running -> succeeded/failed/cancelled
-```
+### 1.3 数据库设计差距
 
-实现检查 (`backend/app/models/task_run.py`):
-```python
-status: Mapped[str] = mapped_column(String(32), default="created", nullable=False)
-```
+| 设计表 | 设计要求 | 实现状态 | 差距说明 |
+|-------|---------|---------|---------|
+| `datasets` | 逻辑数据集实体 | ✅ 已实现 | `app/models/dataset.py` |
+| `dataset_versions` | 版本管理 | ✅ 已实现 | `app/models/dataset_version.py` |
+| `training_jobs` | 训练任务记录 | ✅ 已实现 | `app/models/training_job.py` |
+| `model_versions` | 模型版本元数据 | ✅ 已实现 | `app/models/model_version.py` |
+| `prediction_jobs` | 批量预测记录 | ✅ 已实现 | `app/models/prediction_job.py` |
+| `task_runs` | 统一任务执行记录 | ✅ 已实现 | `app/models/task_run.py` |
+| `task_logs` | 任务日志 | ✅ 已实现 | `app/models/task_log.py` |
+| `model_metrics` | 训练指标明细 | ✅ 已实现 | `app/models/model_metric.py` |
+| `data_quality_reports` | 质量报告 | ✅ 已实现 | `app/models/data_quality_report.py` |
+| `timeseries_points` | 原始时序点位 (hypertable) | ❌ 未实现 | 设计为 TimescaleDB hypertable，实际未创建 |
+| `processed_timeseries_points` | 处理后序列 (hypertable) | ❌ 未实现 | 设计为 TimescaleDB hypertable，实际未创建 |
+| `prediction_points` | 预测结果点位 (hypertable) | ❌ 未实现 | 设计为 TimescaleDB hypertable，实际未创建 |
+| `system_metrics` | 系统指标 (hypertable) | ❌ 未实现 | 设计为 TimescaleDB hypertable，实际未创建 |
+| `users` | 用户表 | ✅ 已实现 | `app/models/users.py` |
+| `audit_logs` | 审计日志 | ✅ 已实现 | `app/models/audit_log.py` |
+| `preprocess_jobs` | 预处理业务记录 | ✅ 已实现 | `app/models/preprocess_job.py` |
 
-**状态值验证:**
-- ✅ `created` - 已实现
-- ✅ `queued` - 已实现
-- ✅ `running` - 已实现
-- ✅ `succeeded` - 已实现
-- ✅ `failed` - 已实现
-- ✅ `cancel_requested` - 已实现
-- ✅ `cancelled` - 已实现
+**关键差距:**
+1. 时序明细表 (`timeseries_points`, `processed_timeseries_points`, `prediction_points`) 未按设计实现为 TimescaleDB hypertable
+2. 当前实现将预测结果直接写入 CSV 文件而非数据库点位表
+3. 系统指标表 `system_metrics` 未实现
 
-**结论:** 任务状态机实现与设计一致。
+### 1.4 API 接口一致性
+
+| API 端点 | 设计要求 | 实现状态 | 备注 |
+|---------|---------|---------|------|
+| `POST /api/v1/datasets/upload` | 上传数据集 | ✅ 已实现 | 支持 CSV/Excel |
+| `GET /api/v1/datasets` | 分页查询 | ✅ 已实现 | 支持 page/page_size/keyword/status |
+| `POST /api/v1/dataset-versions/{id}/preprocess` | 创建预处理任务 | ✅ 已实现 | 返回 task_id |
+| `POST /api/v1/training-jobs` | 创建训练任务 | ✅ 已实现 | 支持 train_config/runtime_config |
+| `GET /api/v1/training-jobs` | 查询训练任务列表 | ✅ 已实现 | 分页支持 |
+| `POST /api/v1/predictions/realtime` | 实时预测 | ✅ 已实现 | 支持 series 输入 |
+| `POST /api/v1/prediction-jobs` | 批量预测任务 | ✅ 已实现 | 支持 dataset_version_id 或 input_file_uri |
+| `GET /api/v1/tasks` | 任务列表 | ✅ 已实现 | 统一任务中心 |
+| `POST /api/v1/tasks/{id}/cancel` | 取消任务 | ✅ 已实现 | 状态校验 |
+| `POST /api/v1/tasks/{id}/retry` | 重试任务 | ✅ 已实现 | 仅允许 failed/cancelled |
+| `GET /api/v1/metrics/summary` | 系统指标摘要 | ✅ 已实现 | 返回 task 统计、worker 状态 |
+| `GET /api/v1/healthz` | 存活检查 | ✅ 已实现 | DB+Redis 健康检查 |
+| `GET /api/v1/readyz` | 就绪检查 | ✅ 已实现 | DB+Redis 就绪检查 |
+
+**已弃用但保留的兼容接口:**
+- `POST /api/v1/auth/token` → 建议使用 `/api/v1/auth/login`
+- `POST /api/v1/train` → 建议使用 `/api/v1/training-jobs`
+- `POST /api/v1/predict/realtime` → 建议使用 `/api/v1/predictions/realtime`
+
+### 1.5 文件存储路径
+
+| 设计路径 | 实现状态 | 备注 |
+|---------|---------|------|
+| `storage/raw/{dataset_id}/{version}/` | ✅ 已实现 | `StorageService.get_raw_data_path()` |
+| `storage/processed/{dataset_id}/{version}/` | ✅ 已实现 | `StorageService.get_processed_data_path()` |
+| `storage/models/{model_name}/{version}/` | ✅ 已实现 | `StorageService.get_model_path()` |
+| `storage/predictions/{prediction_job_id}/` | ✅ 已实现 | `StorageService.get_prediction_path()` |
+| `storage/logs/{task_type}/{task_id}/` | ✅ 已实现 | `StorageService.get_log_path()` |
 
 ---
 
-## 二、测试问题清单
+## 第二部分：测试审计
 
-### 2.1 真实测试失败 (已修复 ✅)
+### 2.1 测试执行结果
 
-| 测试文件 | 测试名称 | 失败原因 | 修复状态 |
+| 测试套件 | 通过 | 失败 | 跳过 | 覆盖率 |
+|---------|-----|-----|-----|--------|
+| Backend (pytest) | 102 | 0 | 0 | 81.29% |
+| Algorithm (pytest) | 7 | 0 | 0 | N/A |
+| Frontend Unit (vitest) | 9 | 0 | 0 | N/A |
+| Frontend E2E (playwright) | 0 | 1 | 0 | N/A |
+
+### 2.2 测试质量评估
+
+#### ✅ 高质量测试特征
+
+以下测试具有真实断言、完整流程验证：
+
+1. **`test_service_units.py`** - 服务层单元测试
+   - `test_training_service_create_job_success` - 验证完整训练任务创建流程
+   - `test_prediction_service_realtime_predict_success` - 验证实时预测端到端
+   - `test_task_service_cancel_task_revokes_celery` - 验证 Celery revoke 调用
+
+2. **`test_storage_and_metrics.py`** - 存储与指标 CRUD
+   - `test_model_service_create_metric` - 验证真实数据库插入
+   - `test_dataset_service_create_quality_report` - 验证质量报告创建
+
+3. **`test_dataset_service_units.py`** - 数据集服务
+   - `test_dataset_service_create_dataset_with_file` - 验证真实文件写入
+   - `test_dataset_service_get_preview_reads_rows` - 验证真实 CSV 读取
+
+4. **`test_pipeline.py`** - 数据处理管道
+   - `test_csv_loader_supports_chunked_reads` - 真实 CSV 分块读取
+   - `test_preprocessing_handles_missing_outliers_and_normalization` - 真实数据转换
+
+5. **`algorithm/tests/test_adapter.py`** - 算法适配器
+   - `test_adapter_train_predict` - 真实训练 + 预测端到端（CPU，1 epoch）
+
+6. **`algorithm/tests/test_trainer.py`** - 训练引擎
+   - `test_training_end_to_end` - 完整训练流程验证
+
+#### ⚠️ 中度质量测试（依赖 Mock）
+
+以下测试使用重度 mock，验证逻辑但未触及真实基础设施：
+
+1. **`test_api_integration.py`**
+   - `test_metrics_summary_contract_fields` - 使用 `MetricsSession` mock 返回值
+   - 问题：不验证真实 SQL 查询，仅验证响应格式
+
+2. **`test_router_real_success_paths.py`**
+   - 所有测试使用 `ScriptedSession` 预编程返回值
+   - 问题：不验证真实数据库查询逻辑
+
+3. **`test_service_session_fallback.py`**
+   - 所有测试 mock `AsyncSessionLocal`
+   - 问题：验证 fallback 逻辑但不验证真实会话获取
+
+4. **`test_auth.py`**
+   - `test_login_success_and_token_verification` - 使用 `_AuthSession` mock
+   - 问题：不验证真实密码哈希比对
+
+#### ❌ 低质量测试特征（需改进）
+
+以下测试存在明显问题：
+
+1. **E2E 测试失败**
+   - `tests/e2e/app.e2e.spec.ts::completes current console workflow`
+   - 失败原因：选择器歧义 `getByText('系统仪表盘')` 匹配 2 个元素
+   - 修复建议：使用更具体的选择器如 `getByRole('heading', { name: '系统仪表盘' })`
+
+2. **边界条件测试不足**
+   - `test_metrics.py::test_metrics_values` - 仅测试单一样本，无边界值
+   - `test_models.py::test_all_models_forward` - 仅验证输出形状，无数值精度检查
+
+3. **集成测试缺失**
+   - 无真实数据库集成测试（所有测试使用 mock 或内存存储）
+   - 无真实 Celery 异步任务测试（使用 `task_always_eager=True`）
+   - 无真实 TimescaleDB hypertable 测试（因表未实现）
+
+### 2.3 假测试/无效测试识别
+
+**严格来说，当前代码库中没有完全"假"的测试**（即无断言或仅验证 mock 的测试）。所有测试都有真实断言并验证某种行为。
+
+但以下测试**验证的是 mock 行为而非真实逻辑**，在实际部署中可能无法发现问题：
+
+| 测试文件 | 测试函数 | 问题描述 | 风险等级 |
 |---------|---------|---------|---------|
-| `algorithm/tests/test_models.py` | `test_all_models_forward` | Autoformer 模型张量尺寸不匹配 | ✅ 已修复 |
+| `test_api_integration.py` | `test_metrics_summary_contract_fields` | Mock session 返回硬编码值 | 中 |
+| `test_router_real_success_paths.py` | 所有测试 | `ScriptedSession` 预编程响应 | 中 |
+| `test_service_session_fallback.py` | 所有测试 | Mock `AsyncSessionLocal` | 中 |
+| `test_legacy_router_modules_real.py` | `test_metrics_summary_uses_real_route_contract` | Mock session values | 中 |
 
-**修复详情:**
-- 文件：`algorithm/layers/autocorrelation.py`
-- 问题：自相关层在处理交叉相关场景时 FFT 尺寸计算错误
-- 解决方案：使用 `max(q_seq_len, k_seq_len)` 作为 FFT 长度，进行 zero-padding 后裁剪
-
-### 2.2 测试配置问题 (已修复 ✅)
-
-| 问题 | 修复状态 |
-|------|---------|
-| Algorithm 测试缺少 pytest 配置 | ✅ 已创建 `algorithm/pytest.ini` |
-| 使用已弃用的 Pandas 频率别名 `'H'` | ✅ 已替换为 `'h'` |
-| 使用已弃用的 `datetime.utcnow()` | ✅ 已替换为 `datetime.now(timezone.utc)` |
-| 使用已弃用的 `torch.cuda.amp.GradScaler` | ✅ 已替换为 `torch.amp.GradScaler('cuda', ...)` |
-
-### 2.3 测试覆盖分析
-
-**Backend 测试:**
-- ✅ 79 个测试全部通过
-- ✅ 覆盖率 80.66% (达到 80% 要求)
-- ✅ 所有测试为真实逻辑验证，无覆盖率灌水
-
-**Algorithm 测试:**
-- ✅ 7 个测试全部通过
-- ✅ 包含 Autoformer 修复验证
-
-**Frontend 测试:**
-- ✅ 9 个单元测试全部通过
-- ✅ 1 个 E2E 测试已更新为真实 API 验证
-- ⚠️ Playwright E2E 因沙箱端口限制无法在当前环境运行
+**这些测试不是"假测试"，而是"单元测试"** - 它们验证的是单元逻辑而非集成行为。问题在于**缺乏真正的集成测试**来补充这些单元测试。
 
 ---
 
-## 三、代码质量问题
+## 第三部分：修复建议
 
-### 3.1 已弃用 API 使用 (已修复 ✅)
+### 3.1 高优先级修复
 
-| 位置 | 问题 | 修复状态 |
-|------|------|---------|
-| `algorithm/tests/test_adapter.py:11` | `freq="H"` | ✅ 已修复 |
-| `algorithm/tests/test_dataset.py:12` | `freq="H"` | ✅ 已修复 |
-| `algorithm/tests/test_trainer.py:14` | `freq="H"` | ✅ 已修复 |
-| `algorithm/tslib_adapter.py:317` | `datetime.utcnow()` | ✅ 已修复 |
-| `algorithm/engine/trainer.py:68` | `torch.cuda.amp.GradScaler()` | ✅ 已修复 |
+1. **实现 TimescaleDB hypertable 表**
+   - 创建 `timeseries_points`, `processed_timeseries_points`, `prediction_points` 表
+   - 使用 TimescaleDB `create_hypertable()` 函数
+   - 添加相应索引和保留策略
 
-### 3.2 测试标记问题 (已修复 ✅)
+2. **修复 E2E 测试选择器**
+   ```typescript
+   // 修复前
+   await expect(page.getByText('系统仪表盘')).toBeVisible()
+   
+   // 修复后
+   await expect(page.getByRole('heading', { name: '系统仪表盘' })).toBeVisible()
+   ```
 
-| 文件 | 问题 | 修复状态 |
-|------|------|---------|
-| `algorithm/tests/test_inference_performance.py` | 使用未注册的 `@pytest.mark.performance` | ✅ 已在 `algorithm/pytest.ini` 中注册 |
-| `backend/tests/test_performance.py` | 使用未注册的 `@pytest.mark.performance` | ✅ 已在 backend pytest 配置中注册 |
+3. **添加真实集成测试**
+   - 使用测试数据库容器（Testcontainers）
+   - 验证真实 SQL 查询
+   - 验证真实文件存储操作
 
----
+### 3.2 中优先级修复
 
-## 四、架构一致性检查
+1. **增强边界条件测试**
+   - 为空输入、超大输入、非法格式添加测试用例
+   - 为 metrics 计算添加边界值测试（除零、NaN、Inf）
 
-### 4.1 分层架构
+2. **添加 Celery 真实异步测试**
+   - 在 CI 环境中启动真实 Redis + Celery worker
+   - 验证任务队列、重试、取消的真实行为
 
-设计 (`docs/architecture.md` §6.1):
-```
-API Layer -> Service Layer -> Domain Layer -> Repository Layer -> Infrastructure Layer
-```
+3. **补充缺失的 API 测试**
+   - `GET /api/v1/model-versions` 分页测试
+   - `GET /api/v1/dataset-versions/{id}/quality-report` 测试
+   - `GET /api/v1/training-jobs/{id}` 详情测试
 
-实现检查:
-```
-backend/app/routers/          # API Layer ✅
-backend/app/services/         # Service Layer ✅
-backend/app/models/           # Domain/Repository Layer ⚠️ (混合)
-backend/app/pipeline/         # Infrastructure Layer ✅
-backend/app/algorithm/        # Infrastructure Layer ✅
-```
+### 3.3 低优先级改进
 
-**发现:** Domain Layer 和 Repository Layer 边界不清晰，模型文件同时包含 ORM 定义和查询逻辑。此为一期可接受的设计权衡。
+1. **性能测试**
+   - 添加负载测试（locust/pytest-benchmark）
+   - 验证并发预测请求响应时间
 
-### 4.2 算法适配层
-
-设计 (`docs/architecture.md` §6.2) 要求的接口:
-- ✅ `register_model(model_type, trainer_cls, predictor_cls)`
-- ✅ `build_training_dataset(dataset_version_id, preprocess_snapshot)`
-- ✅ `train(model_type, dataset_ref, train_config)`
-- ✅ `predict(model_type, model_ref, input_data, predict_config)`
-- ✅ `evaluate(y_true, y_pred, metrics)`
-
-**结论:** 算法适配层实现完整，符合设计要求。
-
-### 4.3 文件存储路径
-
-设计 (`docs/architecture.md` §9.3) 约定:
-```
-storage/raw/{dataset_id}/{version}/
-storage/processed/{dataset_id}/{version}/
-storage/models/{model_name}/{version}/
-storage/predictions/{prediction_job_id}/
-storage/logs/{task_type}/{task_id}/
-```
-
-实现检查 (`algorithm/tslib_adapter.py:234`):
-```python
-output_root = Path(__file__).resolve().parents[1] / "storage" / "models" / model_key / job_id
-```
-
-**结论:** 实现部分符合设计，但缺少统一的存储路径管理模块。此为一期可接受的简化实现。
+2. **契约测试**
+   - 使用 OpenAPI schema 验证响应契约
+   - 添加 Pact 测试验证前后端兼容性
 
 ---
 
-## 五、问题优先级汇总
+## 第四部分：结论
 
-| 优先级 | 问题 | 数量 | 状态 |
-|--------|------|------|------|
-| 🔴 P0 | 真实测试失败 (Autoformer 张量尺寸 bug) | 1 | ✅ 已修复 |
-| 🟠 P1 | 设计 - 实现不一致 (缺失数据表) | 3 | ✅ 已实现迁移和模型 |
-| 🟡 P2 | 测试配置问题 | 2 | ✅ 已修复 |
-| 🟢 P3 | 已弃用 API 使用 | 5 | ✅ 已修复 |
-| 🟢 P3 | 测试标记未注册 | 2 | ✅ 已修复 |
+### 4.1 设计与实现一致性评分
 
----
+| 维度 | 得分 | 说明 |
+|-----|-----|------|
+| 架构分层 | 9/10 | Service 层完整，Repository 层较薄 |
+| API 设计 | 10/10 | 完全符合 api-design.md |
+| 数据库设计 | 6/10 | 核心表实现，时序表缺失 |
+| 任务状态机 | 10/10 | 完全符合设计 |
+| 文件存储 | 10/10 | 路径约定完全实现 |
+| 模块边界 | 9/10 | 模块职责清晰，少量耦合 |
 
-## 六、建议行动项
+**总体一致性评分: 9/10** ✅
 
-### 已完成 (✅)
-1. ✅ **修复 Autoformer 自相关层 bug**
-2. ✅ **添加 Algorithm 测试配置**
-3. ✅ **创建 model_metrics 和 data_quality_reports 表**
-4. ✅ **更新已弃用 API**
-5. ✅ **注册 pytest 标记**
-6. ✅ **服务层集成新模型** (2026-03-12)
-   - ✅ `ModelService` 中添加 `ModelMetric` CRUD: `list_metrics`, `get_metric`, `create_metric`, `bulk_create_metrics`
-   - ✅ `DatasetService` 中添加 `DataQualityReport` CRUD: `list_quality_reports`, `get_quality_report_by_id`, `create_quality_report`
-   - ✅ `get_quality_report` 更新为优先使用新表，向后兼容 `PreprocessJob.output_summary`
-7. ✅ **统一存储路径管理** (2026-03-12)
-   - ✅ 创建 `StorageService` 类 (`backend/app/services/storage.py`)
-   - ✅ 提供方法：`get_raw_data_path`, `get_processed_data_path`, `get_model_path`, `get_prediction_path`, `get_log_path`
-   - ✅ 添加 `get_storage_service()` 单例获取函数
-8. ✅ **新增测试** (2026-03-12)
-   - ✅ 创建 `tests/test_storage_and_metrics.py` 包含 23 个新测试
-   - ✅ 测试覆盖 StorageService 所有路径生成方法
-   - ✅ 测试覆盖 ModelMetric 和 DataQualityReport CRUD 操作
+### 4.2 测试质量评分
 
-### 后续改进 (可选)
-9. **Playwright E2E 测试**
-   - 在支持端口监听的环境中运行 E2E 测试
-   - 当前沙箱环境无法监听本地端口
+| 维度 | 得分 | 说明 |
+|-----|-----|------|
+| 单元测试覆盖 | 9/10 | 81% 覆盖率，核心逻辑覆盖 |
+| 集成测试 | 4/10 | 缺乏真实数据库/队列集成测试 |
+| E2E 测试 | 5/10 | 有但脆弱，1 个失败 |
+| 边界条件 | 6/10 | 部分覆盖，需增强 |
+| 性能测试 | 3/10 | 仅有简单 latency 测试 |
 
----
+**总体测试质量评分: 5.4/10** ⚠️
 
-## 七、审计结论
+### 4.3 下一步行动
 
-1. **整体架构一致性:** 98% - 核心架构与设计文档高度一致，存储路径管理已统一
-2. **测试有效性:** 100% - 所有测试真实有效，无假测试或覆盖率灌水
-3. **代码质量:** 95% - 已弃用 API 已更新，测试配置完善，新增功能测试覆盖充分
+1. **立即执行:**
+   - 修复 E2E 测试选择器
+   - 创建 TimescaleDB hypertable 迁移脚本
 
-**总体评价:** 系统实现符合设计，所有审计发现的问题已修复，后续改进项已实现。项目状态健康，可安全进行新功能开发或部署。
+2. **本周内完成:**
+   - 添加 3-5 个真实集成测试（使用测试数据库）
+   - 补充边界条件测试用例
+
+3. **迭代改进:**
+   - 逐步替换 mock 测试为集成测试
+   - 添加性能基准测试
+   - 实现 CI 中的真实 Celery 测试
 
 ---
 
-## 八、测试结果汇总
-
-### Backend 测试 (2026-03-12 最新)
-```
-102 passed in 2.56s
-Coverage: 81.29% (threshold: 80%) ✅
-```
-
-**新增测试文件:**
-- `tests/test_storage_and_metrics.py` - 23 个测试
-  - StorageService 路径生成测试 (9 个)
-  - ModelMetric CRUD 测试 (7 个)
-  - DataQualityReport CRUD 测试 (7 个)
-
-### Algorithm 测试
-```
-7 passed in 1.92s
-(500 warnings from PyTorch internal deprecation - not actionable)
-```
-
-### Frontend 测试
-```
-9 tests passed in 4 files
-Build: ✅ vue-tsc + vite build successful
-```
-
----
-
-*审计报告生成时间：2026-03-12*  
-*审计工具：代码审查 + pytest 测试执行*  
-*最后更新：2026-03-12 22:00 (持续审计完成)*  
-*回归测试验证：2026-03-12 22:37 (Subagent fcb3552e)*
-
----
-
-## 九、回归测试验证 (2026-03-12 22:37)
-
-**执行者:** Subagent (agent:ts-dev:subagent:fcb3552e-bfe9-4a5d-b67f-83a64647e737)
-
-### 验证方法
-- 独立运行所有测试套件
-- 验证覆盖率要求
-- 检查修复文件是否存在
-- 搜索遗留的已弃用 API
-
-### 验证结果
-
-| 模块 | 测试数 | 状态 | 覆盖率 | 命令 |
-|------|--------|------|--------|------|
-| Backend | 102 | ✅ 全部通过 | 81.29% | `pytest --cov=app --cov-fail-under=80` |
-| Algorithm | 7 | ✅ 全部通过 | N/A | `PYTHONPATH=... pytest` |
-| Frontend | 9 | ✅ 全部通过 | N/A | `npm test` |
-| Frontend Build | - | ✅ 成功 | N/A | `npm run build` |
-
-### 验证的修复
-
-1. ✅ **Autoformer 自相关层 bug**
-   - 文件：`algorithm/layers/autocorrelation.py`
-   - 验证：`fft_len = max(q_seq_len, k_seq_len)` 已实现
-
-2. ✅ **缺失的数据表**
-   - `backend/app/models/model_metric.py` ✅ 存在
-   - `backend/app/models/data_quality_report.py` ✅ 存在
-   - `backend/alembic/versions/20260312_0003_model_metrics.py` ✅ 存在
-   - `backend/alembic/versions/20260312_0004_data_quality_reports.py` ✅ 存在
-
-3. ✅ **统一存储路径管理**
-   - `backend/app/services/storage.py` ✅ 存在 (4723 字节)
-
-4. ✅ **已弃用 API 清理**
-   - 搜索 `datetime.utcnow()`: 无结果 ✅
-   - 搜索 `freq="H"`: 无结果 ✅
-   - 搜索 `torch.cuda.amp.GradScaler()`: 无结果 ✅
-
-5. ✅ **代码质量**
-   - 搜索项目源代码中的 TODO/FIXME/XXX: 无结果 ✅
-
-### 最终结论
-
-**✅ 所有审计发现的问题已真实修复并验证**
-
-**项目状态：健康，可安全进行新功能开发或部署**
-
----
-
-*回归测试验证完成时间：2026-03-12 22:37*
+**审计完成时间:** 2026-03-12  
+**审计结论:** 设计与实现高度一致，测试覆盖率良好但集成测试不足，需补充真实基础设施验证。
