@@ -16,9 +16,8 @@ export interface PaginatedResponse<T> {
 export interface ListQuery {
   page?: number
   page_size?: number
-  sort_by?: string
-  sort_order?: 'asc' | 'desc'
   keyword?: string
+  task_type?: string
   status?: string
 }
 
@@ -78,7 +77,6 @@ export interface DatasetUploadResult {
   dataset_id: number
   dataset_version_id: number
   status: string
-  raw_file_uri: string
 }
 
 export interface DatasetPreviewData {
@@ -95,7 +93,7 @@ export interface PreprocessPayload {
 }
 
 export interface PreprocessResult {
-  task_id: string
+  task_id: number
   job_type: 'preprocess'
   status: string
 }
@@ -126,15 +124,15 @@ export interface CreateTrainingJobPayload {
 }
 
 export interface TrainingJobResult {
-  training_job_id: number | string
-  task_id: string
+  training_job_id: number
+  task_id: number
   status: string
 }
 
 export interface TrainingJobItem {
   id?: number
-  training_job_id?: number | string
-  task_id: string
+  training_job_id?: number
+  task_id: number
   model_type: string
   status: string
   progress?: number
@@ -155,7 +153,7 @@ export interface ModelVersionItem {
 }
 
 export interface RealtimeSeriesPoint {
-  ts: string
+  timestamp: string
   values: Record<string, number>
 }
 
@@ -169,7 +167,7 @@ export interface RealtimePredictPayload {
 }
 
 export interface RealtimePredictionPoint {
-  ts: string
+  timestamp: string
   value: number
 }
 
@@ -188,37 +186,51 @@ export interface CreateBatchPredictionPayload {
   dataset_version_id?: number
   input_file_uri?: string
   predict_config: Record<string, string | number | boolean>
-  output_format: 'csv' | 'excel' | 'json'
+  output_format: 'csv'
 }
 
 export interface BatchPredictionResult {
-  prediction_job_id: number | string
-  task_id: string
+  prediction_job_id: number
+  task_id: number
   status: string
 }
 
 export interface BatchPredictionJobItem {
   id?: number
-  prediction_job_id?: number | string
-  task_id: string
+  prediction_job_id?: number
+  task_id: number
   status: string
   created_at?: string
   finished_at?: string
 }
 
 export interface BatchPredictionSummary {
-  prediction_job_id?: number | string
-  output_file_uri?: string
-  count?: number
-  [key: string]: unknown
+  prediction_job_id: number
+  status: string
+  result_file_uri?: string | null
+  summary_metrics?: Record<string, unknown>
+  total_points?: number
+  sample_points?: Array<{
+    timestamp: string
+    series_key: string
+    value: number
+  }>
 }
 
-export type TaskStatus = 'created' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | string
+export type TaskStatus =
+  | 'created'
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancel_requested'
+  | 'cancelled'
+  | string
 
 export interface TaskItem {
-  task_id: string
+  task_id: number
   task_type: string
-  business_id?: number | string
+  business_id?: number
   status: TaskStatus
   progress?: number
   queue_name?: string
@@ -232,7 +244,13 @@ export interface TaskItem {
 
 export interface TaskDetail extends TaskItem {
   input_snapshot?: Record<string, unknown>
-  output_snapshot?: Record<string, unknown>
+  result_snapshot?: Record<string, unknown>
+}
+
+export interface TaskActionResult {
+  task_id: number
+  status: TaskStatus
+  message?: string
 }
 
 export interface MetricsSummary {
@@ -240,6 +258,16 @@ export interface MetricsSummary {
   model_version_total?: number
   task_total_today?: number
   task_success_rate?: number
+  task_failed_rate?: number
+  queued_tasks?: number
+  running_tasks?: number
+  failed_tasks?: number
+  total_tasks?: number
+  prediction_jobs?: number
+  ready_models?: number
+  ready_datasets?: number
+  active_workers?: number
+  window?: string
   [key: string]: number | string | undefined
 }
 

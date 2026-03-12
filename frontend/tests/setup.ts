@@ -1,7 +1,7 @@
-import '@testing-library/jest-dom'
+import * as matchers from '@testing-library/jest-dom/matchers'
 import { config } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
-import { beforeEach, vi } from 'vitest'
+import { beforeEach, expect, vi } from 'vitest'
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -18,6 +18,7 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 config.global.plugins = [ElementPlus]
+expect.extend(matchers)
 
 beforeEach(() => {
   localStorage.clear()

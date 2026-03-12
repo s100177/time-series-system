@@ -73,7 +73,7 @@ const metricsSummary = ref<Record<string, number | string | undefined>>({})
 const recentTasks = computed(() => tasks.value.slice(0, 8))
 
 const metrics = computed<MonitoringMetric[]>(() => {
-  const successCount = tasks.value.filter((item) => item.status === 'completed').length
+  const successCount = tasks.value.filter((item) => item.status === 'succeeded').length
   const failedCount = tasks.value.filter((item) => item.status === 'failed').length
   const runningCount = tasks.value.filter((item) => item.status === 'running').length
   const totalCount = tasks.value.length
@@ -115,7 +115,7 @@ function normalizeProgress(progress?: number) {
 }
 
 function statusTagType(status: string) {
-  if (status === 'completed') return 'success'
+  if (status === 'succeeded') return 'success'
   if (status === 'failed') return 'danger'
   if (status === 'running') return 'warning'
   if (status === 'queued') return 'info'
@@ -137,7 +137,7 @@ async function loadDashboard() {
   loading.value = true
   try {
     const [taskResp, modelResp, datasetResp, summaryResp] = await Promise.all([
-      listTasks({ page: 1, page_size: 20, sort_by: 'created_at', sort_order: 'desc' }),
+      listTasks({ page: 1, page_size: 20 }),
       listModelVersions({ page: 1, page_size: 1 }),
       listDatasets({ page: 1, page_size: 1 }),
       getMetricsSummary().catch(() => ({}))

@@ -273,7 +273,7 @@ function handleFileRemove() {
 async function loadDatasets() {
   loading.value = true
   try {
-    const response = await listDatasets({ page: query.page, page_size: query.pageSize, sort_order: 'desc' })
+    const response = await listDatasets({ page: query.page, page_size: query.pageSize })
     datasets.value = response.items
     total.value = response.total
   } finally {

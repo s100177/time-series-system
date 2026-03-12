@@ -29,7 +29,7 @@ export async function listBatchJobs(query: ListQuery = {}): Promise<PaginatedRes
   return response.data.data
 }
 
-export async function getBatchResults(jobId: string | number): Promise<BatchPredictionSummary> {
+export async function getBatchResults(jobId: number): Promise<BatchPredictionSummary> {
   const response = await http.get<AppResponse<BatchPredictionSummary>>(`/prediction-jobs/${jobId}/results`)
   return response.data.data
 }

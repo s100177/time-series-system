@@ -10,7 +10,7 @@
             <el-option label="created" value="created" />
             <el-option label="queued" value="queued" />
             <el-option label="running" value="running" />
-            <el-option label="completed" value="completed" />
+            <el-option label="succeeded" value="succeeded" />
             <el-option label="failed" value="failed" />
             <el-option label="cancelled" value="cancelled" />
           </el-select>
@@ -109,7 +109,7 @@ const filters = reactive({
 })
 
 function statusTagType(status: string) {
-  if (status === 'completed') return 'success'
+  if (status === 'succeeded') return 'success'
   if (status === 'failed') return 'danger'
   if (status === 'running') return 'warning'
   if (status === 'queued') return 'info'
@@ -151,10 +151,8 @@ async function loadTasks() {
     const response = await listTasks({
       page: page.page,
       page_size: page.pageSize,
-      sort_by: 'created_at',
-      sort_order: 'desc',
       status: filters.status || undefined,
-      keyword: filters.taskType || undefined
+      task_type: filters.taskType || undefined
     })
 
     tasks.value = response.items.map((item) => ({ ...item }))
@@ -179,13 +177,13 @@ async function handleExpandChange(row: TaskItem, expandedRows: TaskItem[]) {
   tasks.value[index] = detail
 }
 
-async function handleCancel(taskId: string) {
+async function handleCancel(taskId: number) {
   await cancelTask(taskId)
   ElMessage.success('任务取消请求已提交')
   await loadTasks()
 }
 
-async function handleRetry(taskId: string) {
+async function handleRetry(taskId: number) {
   await retryTask(taskId)
   ElMessage.success('任务重试请求已提交')
   await loadTasks()

@@ -18,8 +18,8 @@ const chartRef = ref<HTMLDivElement | null>(null)
 let chartInstance: echarts.ECharts | null = null
 
 const option = computed<echarts.EChartsOption>(() => {
-  const historyXAxis = props.history.map((item) => item.ts)
-  const predictionXAxis = props.predictions.map((item) => item.ts)
+  const historyXAxis = props.history.map((item) => item.timestamp)
+  const predictionXAxis = props.predictions.map((item) => item.timestamp)
   const categories = [...historyXAxis, ...predictionXAxis]
 
   return {

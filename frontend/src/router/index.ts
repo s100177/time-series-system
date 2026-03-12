@@ -4,6 +4,12 @@ import AppLayout from '@/layouts/AppLayout.vue'
 
 export const routes = [
   {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/pages/LoginPage.vue'),
+    meta: { public: true }
+  },
+  {
     path: '/',
     component: AppLayout,
     children: [
@@ -48,4 +54,15 @@ export const routes = [
 export const router = createRouter({
   history: createWebHistory(),
   routes
+})
+
+router.beforeEach((to) => {
+  const isPublic = to.meta.public === true
+  const hasToken = Boolean(localStorage.getItem('ts-access-token'))
+  if (!isPublic && !hasToken) {
+    return { name: 'login' }
+  }
+  if (to.name === 'login' && hasToken) {
+    return { path: '/' }
+  }
 })

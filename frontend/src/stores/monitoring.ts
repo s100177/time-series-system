@@ -11,7 +11,7 @@ export const useMonitoringStore = defineStore('monitoring', () => {
   async function refreshDashboard() {
     loading.value = true
     try {
-      const response = await listTasks({ page: 1, page_size: 20, sort_by: 'created_at', sort_order: 'desc' })
+      const response = await listTasks({ page: 1, page_size: 20 })
       tasks.value = response.items
     } finally {
       loading.value = false

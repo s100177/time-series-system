@@ -41,6 +41,7 @@
         <div class="header-actions">
           <el-tag type="success" effect="dark">Vue 3 + Element Plus + ECharts</el-tag>
           <el-button text :loading="sessionStore.loading" @click="handleRefresh">刷新令牌</el-button>
+          <el-button text type="danger" @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
 
@@ -53,16 +54,22 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { useSessionStore } from '@/stores/session'
 
 const route = useRoute()
+const router = useRouter()
 const sessionStore = useSessionStore()
 
 const activePath = computed(() => route.path)
 const title = computed(() => String(route.meta.title ?? '时序预测系统'))
+
+function handleLogout() {
+  sessionStore.clearToken()
+  void router.push('/login')
+}
 
 async function handleRefresh() {
   const token = await sessionStore.ensureToken()

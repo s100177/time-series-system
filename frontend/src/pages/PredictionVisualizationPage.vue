@@ -28,7 +28,7 @@
             v-model="form.csvText"
             type="textarea"
             :rows="10"
-            placeholder="ts,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2"
+            placeholder="timestamp,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2"
           />
         </el-form-item>
 
@@ -73,7 +73,8 @@ const form = reactive({
   modelVersionId: 0,
   horizon: 24,
   targetKey: 'load',
-  csvText: 'ts,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2\n2026-03-10T01:00:00Z,228.9,17.8'
+  csvText:
+    'timestamp,load,temperature\n2026-03-10T00:00:00Z,231.5,18.2\n2026-03-10T01:00:00Z,228.9,17.8'
 })
 
 const parsedSeries = computed(() => parseCsvSeries(form.csvText))
@@ -89,7 +90,8 @@ function parseCsvSeries(csvText: string) {
   }
 
   const headers = lines[0].split(',').map((item) => item.trim())
-  const tsIndex = headers.findIndex((item) => item.toLowerCase() === 'ts')
+  const lowerHeaders = headers.map((item) => item.toLowerCase())
+  const tsIndex = lowerHeaders.findIndex((item) => item === 'timestamp' || item === 'ts')
   if (tsIndex < 0) {
     return { series: [] as RealtimeSeriesPoint[], fields: [] as string[] }
   }
@@ -103,7 +105,7 @@ function parseCsvSeries(csvText: string) {
       continue
     }
 
-    const ts = columns[tsIndex]
+    const timestamp = columns[tsIndex]
     const values: Record<string, number> = {}
 
     headers.forEach((header, idx) => {
@@ -118,7 +120,7 @@ function parseCsvSeries(csvText: string) {
     })
 
     if (Object.keys(values).length > 0) {
-      series.push({ ts, values })
+      series.push({ timestamp, values })
     }
   }
 
@@ -126,7 +128,7 @@ function parseCsvSeries(csvText: string) {
 }
 
 async function loadModelVersions() {
-  const response = await listModelVersions({ page: 1, page_size: 100, sort_by: 'created_at', sort_order: 'desc' })
+  const response = await listModelVersions({ page: 1, page_size: 100 })
   modelVersions.value = response.items
   const firstVersion = response.items[0]
   if (firstVersion && !form.modelVersionId) {
@@ -142,7 +144,7 @@ async function submitRealtime() {
 
   const { series, fields } = parsedSeries.value
   if (series.length === 0) {
-    ElMessage.warning('请输入合法 CSV 数据，且必须包含 ts 列')
+    ElMessage.warning('请输入合法 CSV 数据，且必须包含 timestamp 列（兼容 ts）')
     return
   }
 
@@ -186,8 +188,8 @@ function exportPrediction() {
     return
   }
 
-  const header = 'ts,value\n'
-  const rows = predictionPoints.value.map((item) => `${item.ts},${item.value}`).join('\n')
+  const header = 'timestamp,value\n'
+  const rows = predictionPoints.value.map((item) => `${item.timestamp},${item.value}`).join('\n')
   const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
 

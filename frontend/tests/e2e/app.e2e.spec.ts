@@ -1,198 +1,238 @@
 import { expect, test } from '@playwright/test'
 
-test('completes the main user workflow', async ({ page }) => {
-  let datasets = [
-    {
-      id: 1,
-      name: '示例数据集',
-      description: '默认数据',
-      time_column: 'timestamp',
-      target_columns: ['load'],
-      frequency: '1h',
-      status: 'ready',
-      created_at: '2026-03-10T00:00:00Z'
-    }
-  ]
+function ok(data: unknown, requestId: string) {
+  return {
+    code: 0,
+    message: 'success',
+    data,
+    request_id: requestId
+  }
+}
 
-  let models = [
-    {
-      id: 11,
-      model_name: '现有模型',
-      model_type: 'informer',
-      version_no: 'v1.0.0',
-      status: 'registered',
-      train_config: { epochs: 5 },
-      created_at: '2026-03-10T00:00:00Z'
-    }
-  ]
-
-  await page.route('**/api/v1/auth/token', async (route) => {
+test('completes current console workflow with canonical v1 APIs', async ({ page }) => {
+  await page.route('**/api/v1/auth/login', async (route) => {
     await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: {
+      json: ok(
+        {
           access_token: 'playwright-token',
           token_type: 'bearer'
         },
-        request_id: 'req_auth'
-      }
+        'req_login'
+      )
     })
   })
 
-  await page.route('**/api/v1/datasets**', async (route, request) => {
-    if (request.method() === 'POST') {
-      const payload = request.postDataJSON()
-      datasets = [
-        {
-          id: 2,
-          description: payload.description ?? null,
-          status: 'uploaded',
-          created_at: '2026-03-10T00:05:00Z',
-          ...payload
-        },
-        ...datasets
-      ]
-      await route.fulfill({
-        json: {
-          code: 0,
-          message: 'success',
-          data: datasets[0],
-          request_id: 'req_dataset_create'
-        }
-      })
-      return
-    }
-
+  await page.route('**/api/v1/metrics/summary', async (route) => {
     await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: {
-          items: datasets,
+      json: ok(
+        {
+          task_total_today: 12,
+          task_success_rate: 0.75,
+          task_failed_rate: 0.1,
+          queued_tasks: 1,
+          running_tasks: 2,
+          failed_tasks: 1,
+          total_tasks: 20,
+          prediction_jobs: 5,
+          ready_models: 3,
+          ready_datasets: 2,
+          active_workers: 1,
+          window: '1h'
+        },
+        'req_metrics'
+      )
+    })
+  })
+
+  await page.route('**/api/v1/datasets**', async (route) => {
+    await route.fulfill({
+      json: ok(
+        {
+          items: [
+            {
+              id: 1,
+              dataset_id: 1,
+              name: '华东负荷数据',
+              description: 'E2E dataset',
+              time_column: 'timestamp',
+              target_columns: ['load'],
+              frequency: '1h',
+              status: 'ready',
+              current_version_id: 2,
+              created_at: '2026-03-10T00:00:00Z',
+              updated_at: '2026-03-10T00:00:00Z'
+            }
+          ],
           page: 1,
           page_size: 20,
-          total: datasets.length
+          total: 1
         },
-        request_id: 'req_dataset_list'
-      }
+        'req_datasets'
+      )
     })
   })
 
-  await page.route('**/api/v1/models/catalog', async (route) => {
+  await page.route('**/api/v1/models', async (route) => {
     await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: [
+      json: ok(
+        [
           {
-            key: 'informer',
+            model_type: 'informer',
             name: 'Informer',
-            description: 'Long-sequence time-series forecasting baseline.',
-            default_train_config: { epochs: 20, pred_len: 24 }
-          },
-          {
-            key: 'autoformer',
-            name: 'Autoformer',
-            description: 'Decomposition-based forecasting model.',
+            description: 'Long sequence forecaster',
             default_train_config: { epochs: 20, pred_len: 24 }
           }
         ],
-        request_id: 'req_catalog'
-      }
+        'req_models'
+      )
     })
   })
 
-  await page.route('**/api/v1/models', async (route, request) => {
+  await page.route('**/api/v1/training-jobs**', async (route, request) => {
     if (request.method() === 'POST') {
-      const payload = request.postDataJSON()
-      models = [
-        {
-          id: 12,
-          status: 'registered',
-          created_at: '2026-03-10T00:10:00Z',
-          ...payload
-        },
-        ...models
-      ]
       await route.fulfill({
-        json: {
-          code: 0,
-          message: 'success',
-          data: models[0],
-          request_id: 'req_model_create'
-        }
+        json: ok(
+          {
+            training_job_id: 9,
+            task_id: 301,
+            status: 'queued'
+          },
+          'req_create_training'
+        )
       })
       return
     }
 
     await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: models,
-        request_id: 'req_model_list'
-      }
-    })
-  })
-
-  await page.route('**/api/v1/train', async (route) => {
-    await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: {
-          task_id: 'train_9001',
-          status: 'queued',
-          model_id: 12,
-          dataset_id: 2
+      json: ok(
+        {
+          items: [
+            {
+              id: 9,
+              dataset_version_id: 2,
+              task_id: 301,
+              model_type: 'informer',
+              status: 'queued',
+              train_config: { epochs: 20 },
+              runtime_config: { device: 'cpu' },
+              created_at: '2026-03-10T00:00:00Z'
+            }
+          ],
+          page: 1,
+          page_size: 20,
+          total: 1
         },
-        request_id: 'req_train'
-      }
+        'req_training_jobs'
+      )
     })
   })
 
-  await page.route('**/api/v1/predict', async (route) => {
+  await page.route('**/api/v1/model-versions**', async (route) => {
     await route.fulfill({
-      json: {
-        code: 0,
-        message: 'success',
-        data: {
-          task_id: 'predict_9002',
-          status: 'queued',
-          model_id: 12
+      json: ok(
+        {
+          items: [
+            {
+              id: 8,
+              model_type: 'informer',
+              version_no: 'v1',
+              status: 'ready',
+              created_at: '2026-03-10T00:00:00Z'
+            }
+          ],
+          page: 1,
+          page_size: 20,
+          total: 1
         },
-        request_id: 'req_predict'
-      }
+        'req_model_versions'
+      )
     })
   })
 
-  await page.goto('/')
+  await page.route('**/api/v1/predictions/realtime', async (route) => {
+    await route.fulfill({
+      json: ok(
+        {
+          model_version_id: 8,
+          prediction_points: [
+            { timestamp: '2026-03-10T02:00:00Z', value: 229.1 },
+            { timestamp: '2026-03-10T03:00:00Z', value: 230.2 }
+          ],
+          summary_metrics: { count: 2 },
+          warnings: []
+        },
+        'req_realtime'
+      )
+    })
+  })
+
+  await page.route('**/api/v1/tasks**', async (route, request) => {
+    if (request.url().includes('/api/v1/tasks/')) {
+      await route.fulfill({
+        json: ok(
+          {
+            task_id: 301,
+            task_type: 'training',
+            business_id: 9,
+            status: 'running',
+            progress: 25,
+            queue_name: 'training',
+            retry_count: 0,
+            created_at: '2026-03-10T00:00:00Z'
+          },
+          'req_task_detail'
+        )
+      })
+      return
+    }
+
+    await route.fulfill({
+      json: ok(
+        {
+          items: [
+            {
+              task_id: 301,
+              task_type: 'training',
+              business_id: 9,
+              status: 'running',
+              progress: 25,
+              created_at: '2026-03-10T00:00:00Z'
+            }
+          ],
+          page: 1,
+          page_size: 20,
+          total: 1
+        },
+        'req_tasks'
+      )
+    })
+  })
+
+  await page.goto('/login')
   await expect(page.getByText('时序预测系统')).toBeVisible()
 
-  await page.getByPlaceholder('例如：华东电网负荷数据').fill('Playwright 数据集')
-  await page.getByPlaceholder('描述业务场景和字段来源').fill('用于完整用户流程测试')
-  await page.getByRole('button', { name: '创建数据集' }).click()
-  await expect(page.getByText('Playwright 数据集')).toBeVisible()
+  await page.getByPlaceholder('请输入邮箱').fill('qa@example.com')
+  await page.getByPlaceholder('请输入密码').fill('secret')
+  await page.getByRole('button', { name: '登录' }).click()
 
-  await page.getByText('模型配置').click()
-  await page.getByPlaceholder('例如：华东负荷日内预测').fill('Playwright 模型')
-  await page.getByPlaceholder('v1.0.0').fill('v2.0.0')
-  await page.getByText('Informer').first().click()
-  await page.getByPlaceholder('选择数据集').click()
-  await page.getByText('Playwright 数据集').last().click()
-  await page.getByRole('button', { name: '注册模型' }).click()
-  await expect(page.getByText('Playwright 模型')).toBeVisible()
+  await expect(page.getByText('系统仪表盘')).toBeVisible()
+  await expect(page.getByText('最近任务列表')).toBeVisible()
 
+  await page.getByRole('menuitem', { name: '数据管理' }).click()
+  await expect(page.getByText('数据集管理')).toBeVisible()
+  await expect(page.getByText('华东负荷数据')).toBeVisible()
+
+  await page.getByRole('menuitem', { name: '模型配置' }).click()
+  await expect(page.getByText('训练配置与任务列表')).toBeVisible()
   await page.getByRole('button', { name: '创建训练任务' }).click()
-  await expect(page.getByText(/训练任务已提交/)).toBeVisible()
+  await expect(page.getByText('训练任务已创建：301')).toBeVisible()
 
-  await page.getByText('预测可视化').click()
-  await page.getByPlaceholder('选择模型').click()
-  await page.getByText('Playwright 模型 (v2.0.0)').click()
-  await page.getByRole('button', { name: '提交预测' }).click()
-  await expect(page.getByText(/最近任务：predict_9002/)).toBeVisible()
+  await page.getByRole('menuitem', { name: '预测可视化' }).click()
+  await expect(page.getByText('实时预测')).toBeVisible()
+  await page.getByRole('button', { name: '开始预测' }).click()
+  await expect(page.getByText('预测完成，共返回 2 个点位')).toBeVisible()
 
-  await page.getByText('实时监控').click()
-  await expect(page.getByText('任务执行状态')).toBeVisible()
+  await page.getByRole('menuitem', { name: '任务中心' }).click()
+  await expect(page.getByText('任务中心')).toBeVisible()
+  await expect(page.getByText('301')).toBeVisible()
 })

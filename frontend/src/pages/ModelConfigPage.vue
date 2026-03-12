@@ -92,7 +92,7 @@ import type { ModelTypeItem, TrainingJobItem } from '@/types/api'
 const modelTypes = ref<ModelTypeItem[]>([])
 const selectedModelType = ref('')
 const trainingJobs = ref<TrainingJobItem[]>([])
-const selectedJobTaskId = ref('')
+const selectedJobTaskId = ref<number | null>(null)
 
 const loadingJobs = ref(false)
 const creating = ref(false)
@@ -122,6 +122,9 @@ const trainConfigText = ref(
 )
 
 const selectedLosses = computed(() => {
+  if (selectedJobTaskId.value === null) {
+    return []
+  }
   const current = trainingJobs.value.find((item) => item.task_id === selectedJobTaskId.value)
   if (!current?.loss_curve || current.loss_curve.length === 0) {
     return []
@@ -142,7 +145,7 @@ function selectModelType(modelType: string) {
 }
 
 function statusType(status: string) {
-  if (status === 'completed') return 'success'
+  if (status === 'succeeded') return 'success'
   if (status === 'running') return 'warning'
   if (status === 'failed') return 'danger'
   return 'info'
@@ -171,7 +174,7 @@ async function loadTrainingData() {
   try {
     const [typesResp, jobsResp] = await Promise.all([
       getModelTypes(),
-      listTrainingJobs({ page: 1, page_size: 20, sort_by: 'created_at', sort_order: 'desc' })
+      listTrainingJobs({ page: 1, page_size: 20 })
     ])
 
     modelTypes.value = typesResp
@@ -180,7 +183,7 @@ async function loadTrainingData() {
     }
 
     trainingJobs.value = jobsResp.items
-    if (!selectedJobTaskId.value && trainingJobs.value.length > 0) {
+    if (selectedJobTaskId.value === null && trainingJobs.value.length > 0) {
       selectedJobTaskId.value = trainingJobs.value[0].task_id
     }
   } finally {
