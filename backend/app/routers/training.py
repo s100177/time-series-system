@@ -9,6 +9,9 @@ from app.schemas.auth import UserClaims
 from app.schemas.common import AppResponse, PaginatedResponse
 from app.schemas.model import (
     ModelCatalogItem,
+    ModelMetricCreate,
+    ModelMetricListResponse,
+    ModelMetricRead,
     ModelVersionDetail,
     ModelVersionListItem,
     TrainingJobCreateRequest,
@@ -16,6 +19,7 @@ from app.schemas.model import (
     TrainingJobDetail,
     TrainingJobListItem,
 )
+from app.services.model_service import ModelService
 from app.services.training_service import AuditContext, TrainingService
 
 
@@ -23,6 +27,7 @@ training_jobs_router = APIRouter(dependencies=[Depends(get_current_user)])
 models_router = APIRouter(dependencies=[Depends(get_current_user)])
 model_versions_router = APIRouter(dependencies=[Depends(get_current_user)])
 service = TrainingService()
+model_service = ModelService()
 
 
 def _extract_ip(request: Request) -> str | None:
@@ -120,5 +125,76 @@ async def get_model_version(
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[ModelVersionDetail]:
     data = await service.get_model_version(version_id, session=session)
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+# Model Metrics Endpoints
+
+
+@model_versions_router.get(
+    "/{version_id}/metrics",
+    response_model=AppResponse[ModelMetricListResponse],
+)
+async def list_model_metrics(
+    version_id: int,
+    request: Request,
+    metric_name: str | None = Query(default=None),
+    split_type: str | None = Query(default=None),
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[ModelMetricListResponse]:
+    """List metrics for a model version with optional filters."""
+    data = await model_service.list_metrics(
+        model_version_id=version_id,
+        metric_name=metric_name,
+        split_type=split_type,
+        session=session,
+    )
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+@model_versions_router.post(
+    "/{version_id}/metrics",
+    response_model=AppResponse[ModelMetricRead],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_model_metric(
+    version_id: int,
+    payload: ModelMetricCreate,
+    request: Request,
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[ModelMetricRead]:
+    """Create a new metric for a model version."""
+    data = await model_service.create_metric(
+        model_version_id=version_id,
+        metric_name=payload.metric_name,
+        metric_value=payload.metric_value,
+        split_type=payload.split_type,
+        epoch=payload.epoch,
+        labels=payload.labels,
+        session=session,
+    )
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+@model_versions_router.post(
+    "/{version_id}/metrics/bulk",
+    response_model=AppResponse[ModelMetricListResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def bulk_create_model_metrics(
+    version_id: int,
+    payload: list[ModelMetricCreate],
+    request: Request,
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[ModelMetricListResponse]:
+    """Bulk create metrics for a model version (e.g., training history)."""
+    data = await model_service.bulk_create_metrics(
+        model_version_id=version_id,
+        metrics=payload,
+        session=session,
+    )
     return AppResponse(data=data, request_id=request.state.request_id)
 

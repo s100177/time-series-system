@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
@@ -8,6 +8,9 @@ from app.database import get_async_session
 from app.schemas.auth import UserClaims
 from app.schemas.common import AppResponse
 from app.schemas.dataset import (
+    DataQualityReportCreate,
+    DataQualityReportListResponse,
+    DataQualityReportRead,
     DatasetQualityReportResponse,
     DatasetVersionRead,
     PreprocessConfigRequest,
@@ -66,5 +69,56 @@ async def get_quality_report(
     _: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[DatasetQualityReportResponse]:
+    """Get quality report for a dataset version (legacy: from PreprocessJob.output_summary)."""
     data = await service.get_quality_report(session, version_id=version_id)
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+# Data Quality Reports Endpoints (new CRUD API)
+
+
+@router.get(
+    "/{version_id}/quality-reports",
+    response_model=AppResponse[DataQualityReportListResponse],
+)
+async def list_quality_reports(
+    version_id: int,
+    request: Request,
+    report_type: str | None = Query(default=None),
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[DataQualityReportListResponse]:
+    """List quality reports for a dataset version with optional filters."""
+    data = await service.list_quality_reports(
+        dataset_version_id=version_id,
+        report_type=report_type,
+        session=session,
+    )
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+@router.post(
+    "/{version_id}/quality-reports",
+    response_model=AppResponse[DataQualityReportRead],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_quality_report(
+    version_id: int,
+    payload: DataQualityReportCreate,
+    request: Request,
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[DataQualityReportRead]:
+    """Create a new quality report for a dataset version."""
+    data = await service.create_quality_report(
+        dataset_version_id=version_id,
+        report_type=payload.report_type,
+        metrics=payload.metrics,
+        overall_score=payload.overall_score,
+        issues=payload.issues,
+        recommendations=payload.recommendations,
+        row_count=payload.row_count,
+        analyzed_columns=payload.analyzed_columns,
+        session=session,
+    )
     return AppResponse(data=data, request_id=request.state.request_id)
