@@ -10,11 +10,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY backend/requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-COPY app ./app
-COPY tests ./tests
-COPY pytest.ini .
+COPY algorithm/requirements.txt /tmp/algorithm-requirements.txt
+RUN pip install -r /tmp/algorithm-requirements.txt
+
+COPY backend/app ./app
+COPY backend/tests ./tests
+COPY backend/pytest.ini .
+COPY backend/alembic.ini .
+COPY backend/alembic ./alembic
+COPY algorithm ./algorithm
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
