@@ -11,7 +11,7 @@ def test_training_end_to_end(tmp_path) -> None:
     rows = 128
     frame = pd.DataFrame(
         {
-            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="H"),
+            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="h"),
             "value": [float(index) for index in range(rows)],
             "feature": [float((index * 3) % 11) for index in range(rows)],
         }

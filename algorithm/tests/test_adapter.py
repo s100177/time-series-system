@@ -8,7 +8,7 @@ from algorithm.tslib_adapter import DatasetRef, TSLibAdapter
 def _build_series(rows: int = 180) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="H"),
+            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="h"),
             "value": [float(index * 0.2 + (index % 5) * 0.1) for index in range(rows)],
             "feature": [float((index * 3) % 11) for index in range(rows)],
         }

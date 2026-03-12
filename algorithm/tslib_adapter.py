@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -314,7 +314,7 @@ class TSLibAdapter:
                 "target_std": train_loader.dataset.scaler.std[: len(dataset.target_columns)].tolist(),
             },
             "train_config": normalized_cfg,
-            "created_at": datetime.utcnow().isoformat() + "Z",
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         }
         config_snapshot_uri.write_text(json.dumps(config_snapshot, ensure_ascii=True, indent=2), encoding="utf-8")
 

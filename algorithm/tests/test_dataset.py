@@ -9,7 +9,7 @@ from algorithm.datasets import Split, TimeSeriesDataset, create_dataloaders
 def build_frame(rows: int = 96) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="H"),
+            "timestamp": pd.date_range("2026-01-01", periods=rows, freq="h"),
             "value": [float(index) for index in range(rows)],
             "feature": [float(index % 7) for index in range(rows)],
         }

@@ -65,7 +65,7 @@ class Trainer:
     ) -> EpochSummary:
         training = optimizer is not None
         model.train(training)
-        scaler = torch.cuda.amp.GradScaler(enabled=self.config.training.amp and self.device.type == "cuda")
+        scaler = torch.amp.GradScaler('cuda', enabled=self.config.training.amp and self.device.type == "cuda")
         losses: list[float] = []
         preds: list[Tensor] = []
         targets: list[Tensor] = []
