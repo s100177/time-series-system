@@ -215,7 +215,7 @@ test('completes current console workflow with canonical v1 APIs', async ({ page 
   await page.getByPlaceholder('请输入密码').fill('secret')
   await page.getByRole('button', { name: '登录' }).click()
 
-  await expect(page.getByText('系统仪表盘')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '系统仪表盘' })).toBeVisible()
   await expect(page.getByText('最近任务列表')).toBeVisible()
 
   await page.getByRole('menuitem', { name: '数据管理' }).click()
