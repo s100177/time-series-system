@@ -32,6 +32,53 @@
 - [部署架构](docs/deployment.md)
 - [运维手册](docs/operations.md)
 
+## 快速开始
+
+### 1. 启动服务
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+说明：
+
+- 默认通过前端 Nginx 代理访问 API：`http://localhost/api/v1`
+- API 文档：`http://localhost/api/v1/docs`
+
+### 2. 创建首个用户
+
+方式 A（推荐）：通过注册接口创建普通用户。
+
+```bash
+curl -X POST http://localhost/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"change-me-123"}'
+```
+
+方式 B（可选）：创建默认管理员（用于开发环境）。
+
+```bash
+DEFAULT_ADMIN_EMAIL=admin@example.com \
+DEFAULT_ADMIN_PASSWORD=admin123 \
+python scripts/init_admin.py
+```
+
+### 3. 登录并调用实时预测
+
+```bash
+# 登录
+curl -X POST http://localhost/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"change-me-123"}'
+
+# 实时预测（时间字段统一使用 timestamp）
+curl -X POST http://localhost/api/v1/predictions/realtime \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <access_token>" \
+  -d '{"model_version_id":1,"series":[{"timestamp":"2026-03-10T00:00:00Z","values":{"load":231.5}}],"predict_config":{"horizon":24}}'
+```
+
 ## 逻辑架构
 
 ```text

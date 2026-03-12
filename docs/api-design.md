@@ -70,14 +70,12 @@
 - `request_id`：请求链路标识
 - `details`：可选，补充错误上下文
 
-## 4. 分页、排序与过滤
+## 4. 分页与过滤
 
-列表接口统一使用以下参数：
+列表接口通用参数定义如下（按资源选择性支持）：
 
 - `page`：页码，从 `1` 开始
 - `page_size`：每页条数，默认 `20`，最大 `100`
-- `sort_by`：排序字段
-- `sort_order`：`asc` 或 `desc`
 - `keyword`：关键字搜索
 - `status`：状态过滤
 
@@ -91,6 +89,18 @@
   "total": 100
 }
 ```
+
+当前实现支持矩阵（2026-03-12）：
+
+- `GET /datasets`：支持 `page`、`page_size`、`keyword`、`status`，固定按 `created_at desc`。
+- `GET /training-jobs`：支持 `page`、`page_size`、`status`，固定按 `created_at desc`。
+- `GET /model-versions`：支持 `page`、`page_size`、`model_type`、`status`，固定按 `created_at desc`。
+- `GET /prediction-jobs`：支持 `page`、`page_size`、`status`，固定按 `created_at desc`。
+- `GET /tasks`：支持 `page`、`page_size`、`task_type`、`status`，固定按 `created_at desc`。
+
+说明：
+
+- 当前版本不支持客户端传入 `sort_by`、`sort_order` 自定义排序；服务端统一按 `created_at desc` 返回。
 
 ## 5. 错误码约定
 
@@ -106,6 +116,7 @@
 建议保留的典型错误码：
 
 - `10001`：参数校验失败
+- `10005`：资源已存在
 - `10004`：资源不存在
 - `20001`：未认证
 - `20003`：权限不足
@@ -118,9 +129,11 @@
 
 ### 6.1 认证与会话
 
+- `POST /auth/register`：用户注册
 - `POST /auth/login`：用户登录
 - `POST /auth/refresh`：刷新令牌
 - `GET /auth/me`：获取当前用户信息
+- `POST /auth/token`：兼容历史调用（deprecated）
 
 ### 6.2 数据集管理
 
@@ -149,6 +162,11 @@
 - `GET /prediction-jobs/{job_id}`：查询批量预测任务详情
 - `GET /prediction-jobs/{job_id}/results`：查询批量预测结果摘要
 
+字段约定：
+
+- 实时预测与预测结果中的时间字段统一使用 `timestamp`（ISO 8601）。
+- 兼容历史字段 `ts`，服务端会自动映射，但新接入请使用 `timestamp`。
+
 ### 6.5 任务中心
 
 - `GET /tasks`：分页查询任务列表
@@ -162,6 +180,25 @@
 - `GET /metrics/summary`：查询系统摘要指标
 - `GET /healthz`：存活检查
 - `GET /readyz`：就绪检查
+
+`GET /metrics/summary` 响应字段约定（`data`）：
+
+- `task_total_today`：UTC 当日创建任务总数
+- `task_success_rate`：UTC 当日任务成功率（`succeeded / total`，范围 `0~1`）
+- `task_failed_rate`：最近 1 小时任务失败率（范围 `0~1`）
+- `queued_tasks`：当前排队任务数
+- `running_tasks`：当前运行中任务数
+- `failed_tasks`：当前失败任务数
+- `total_tasks`：任务总数
+- `prediction_jobs`：预测任务总数
+- `ready_models`：可用模型版本数
+- `ready_datasets`：可用数据集版本数
+- `active_workers`：在线 worker 数
+- `window`：失败率统计窗口，固定 `1h`
+
+备注：
+
+- `/predict/realtime` 与 `/train`、`/train/{job_id}` 仅用于兼容历史调用，已标记为 deprecated；新接入请使用 `/predictions/realtime` 与 `/training-jobs`、`/training-jobs/{job_id}`。
 
 ## 7. 核心请求与响应契约
 
@@ -183,7 +220,6 @@
 - `dataset_id`
 - `dataset_version_id`
 - `status`
-- `raw_file_uri`
 
 ### 7.2 创建预处理任务
 
@@ -238,6 +274,14 @@
 - `task_id`
 - `status`
 
+`GET /api/v1/training-jobs` 列表项字段：
+
+- `id`
+- `dataset_version_id`
+- `task_id`
+- `model_type`
+- `status`
+
 ### 7.4 实时预测
 
 `POST /api/v1/predictions/realtime`
@@ -248,8 +292,8 @@
 {
   "model_version_id": 8,
   "series": [
-    {"ts": "2026-03-10T00:00:00Z", "values": {"load": 231.5, "temperature": 18.2}},
-    {"ts": "2026-03-10T01:00:00Z", "values": {"load": 228.9, "temperature": 17.8}}
+    {"timestamp": "2026-03-10T00:00:00Z", "values": {"load": 231.5, "temperature": 18.2}},
+    {"timestamp": "2026-03-10T01:00:00Z", "values": {"load": 228.9, "temperature": 17.8}}
   ],
   "predict_config": {
     "horizon": 24
@@ -263,7 +307,7 @@
 {
   "model_version_id": 8,
   "prediction_points": [
-    {"ts": "2026-03-10T02:00:00Z", "value": 229.1}
+    {"timestamp": "2026-03-10T02:00:00Z", "value": 229.1}
   ],
   "summary_metrics": {
     "count": 24
@@ -281,11 +325,19 @@
 - `model_version_id`
 - `dataset_version_id` 或 `input_file_uri`
 - `predict_config`
-- `output_format`
+- `output_format`：当前仅支持 `csv`
 
 响应字段：
 
 - `prediction_job_id`
+- `task_id`
+- `status`
+
+`GET /api/v1/prediction-jobs` 列表项字段：
+
+- `id`
+- `model_version_id`
+- `dataset_version_id`
 - `task_id`
 - `status`
 
@@ -309,6 +361,7 @@
 
 ### 8.2 取消与重试规则
 
+- 成功终态统一使用 `succeeded`（不使用 `completed`）
 - 只有 `created`、`queued`、`running` 状态允许取消
 - 只有 `failed`、`cancelled` 状态允许重试
 - 重试时必须复制原始参数快照，生成新的执行记录

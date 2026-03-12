@@ -21,7 +21,8 @@ x-backend-env: &backend-env
 services:
   backend:
     build:
-      context: ./backend
+      context: .
+      dockerfile: ./backend/Dockerfile
     image: ${COMPOSE_PROJECT_NAME:-time-series-system}/backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -54,19 +55,21 @@ services:
 
   worker:
     build:
-      context: ./backend
+      context: .
+      dockerfile: ./backend/Dockerfile
     image: ${COMPOSE_PROJECT_NAME:-time-series-system}/worker:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       <<: *backend-env
       CELERYD_PREFETCH_MULTIPLIER: 1
+      PYTHONPATH: /app
     command:
       - celery
       - -A
       - app.celery_app.celery_app
       - worker
       - --loglevel=INFO
-      - --queues=default,preprocessing
+      - --queues=default,preprocessing,training
     volumes:
       - storage:/app/storage
       - logs:/app/storage/logs
@@ -107,7 +110,7 @@ services:
       - app_net
 
   postgres:
-    image: postgres:16-alpine
+    image: timescale/timescaledb:latest-pg16
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-time_series_system}

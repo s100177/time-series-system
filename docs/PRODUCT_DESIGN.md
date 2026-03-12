@@ -156,20 +156,20 @@
 
 | 功能点 | 说明 | 优先级 |
 |-------|------|-------|
-| API 预测 | POST /api/v1/predict，返回预测结果 | P0 |
+| API 预测 | POST /api/v1/predictions/realtime，返回预测结果 | P0 |
 | 界面预测 | 在网页输入历史数据，获得预测 | P0 |
-| 置信区间 | 返回预测值的同时返回置信区间 | P1 |
+| 置信区间 | 返回置信区间（v1 规划，当前未默认返回） | P1 |
 | 预测解释 | 提供特征重要性等解释信息 | P2 |
 
 **API 示例：**
 ```json
 // 请求
-POST /api/v1/predict
+POST /api/v1/predictions/realtime
 {
-  "model_id": "model_20260310_001",
+  "model_version_id": 8,
   "series": [
-    {"ts": "2026-03-01", "values": {"power": 100}},
-    {"ts": "2026-03-02", "values": {"power": 105}}
+    {"timestamp": "2026-03-01T00:00:00Z", "values": {"power": 100}},
+    {"timestamp": "2026-03-02T00:00:00Z", "values": {"power": 105}}
   ],
   "predict_config": {
     "horizon": 7
@@ -181,11 +181,12 @@ POST /api/v1/predict
   "code": 0,
   "message": "success",
   "data": {
-    "task_id": "predict_xxx",
-    "status": "completed",
-    "predictions": [
-      {"ts": "2026-03-03", "value": 108.5, "ci_lower": 105.2, "ci_upper": 111.8}
-    ]
+    "model_version_id": 8,
+    "prediction_points": [
+      {"timestamp": "2026-03-03T00:00:00Z", "value": 108.5}
+    ],
+    "summary_metrics": {"count": 1},
+    "warnings": []
   }
 }
 ```
@@ -197,7 +198,7 @@ POST /api/v1/predict
 | 功能点 | 说明 | 优先级 |
 |-------|------|-------|
 | 批量任务创建 | 选择模型和数据集，创建批量预测 | P0 |
-| 结果导出 | 支持 CSV、Excel 导出 | P0 |
+| 结果导出 | v1 支持 CSV 导出；Excel 导出为二期规划 | P0 |
 | 定时预测 | 支持 Cron 表达式，定期执行 | P1 |
 
 ---
@@ -209,16 +210,19 @@ POST /api/v1/predict
 | 功能点 | 说明 | 优先级 |
 |-------|------|-------|
 | 任务列表 | 显示所有任务（训练/预测/预处理） | P0 |
-| 任务状态 | 待执行/运行中/已完成/失败 | P0 |
+| 任务状态 | created/queued/running/succeeded/failed/cancel_requested/cancelled | P0 |
 | 任务详情 | 查看任务配置、日志、结果 | P0 |
 | 任务取消 | 支持取消运行中的任务 | P1 |
 | 任务重试 | 支持失败任务重新执行 | P1 |
 
 **任务状态机：**
 ```
-pending → running → completed
-                     ↓
-                   failed → retrying
+created -> queued -> running -> succeeded
+                          |        ^
+                          v        |
+                        failed ----+ (retry creates a new task run)
+created/queued/running -> cancel_requested -> cancelled
+created -> cancelled
 ```
 
 ---
@@ -369,15 +373,12 @@ pending → running → completed
 
 | 页面 | 路由 | 说明 |
 |-----|------|------|
+| 登录 | `/login` | 用户登录 |
 | 仪表盘 | `/` | 系统概览 |
-| 数据集列表 | `/datasets` | 管理数据集 |
-| 数据集详情 | `/datasets/:id` | 查看数据详情和图表 |
-| 模型列表 | `/models` | 管理训练好的模型 |
-| 模型训练 | `/train` | 创建训练任务 |
-| 预测 | `/predict` | 实时预测界面 |
-| 批量预测 | `/batch-predict` | 批量预测任务 |
+| 数据管理 | `/datasets` | 数据上传、预览与预处理触发 |
+| 模型配置 | `/models` | 模型类型、训练任务与模型版本 |
+| 预测可视化 | `/predictions` | 实时预测与结果可视化 |
 | 任务中心 | `/tasks` | 查看所有任务 |
-| 系统设置 | `/settings` | 系统配置 |
 
 ### 7.2 关键界面说明
 
