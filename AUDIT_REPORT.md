@@ -259,4 +259,59 @@ Build: ✅ vue-tsc + vite build successful
 
 *审计报告生成时间：2026-03-12*  
 *审计工具：代码审查 + pytest 测试执行*  
-*最后更新：2026-03-12 22:00 (持续审计完成)*
+*最后更新：2026-03-12 22:00 (持续审计完成)*  
+*回归测试验证：2026-03-12 22:37 (Subagent fcb3552e)*
+
+---
+
+## 九、回归测试验证 (2026-03-12 22:37)
+
+**执行者:** Subagent (agent:ts-dev:subagent:fcb3552e-bfe9-4a5d-b67f-83a64647e737)
+
+### 验证方法
+- 独立运行所有测试套件
+- 验证覆盖率要求
+- 检查修复文件是否存在
+- 搜索遗留的已弃用 API
+
+### 验证结果
+
+| 模块 | 测试数 | 状态 | 覆盖率 | 命令 |
+|------|--------|------|--------|------|
+| Backend | 102 | ✅ 全部通过 | 81.29% | `pytest --cov=app --cov-fail-under=80` |
+| Algorithm | 7 | ✅ 全部通过 | N/A | `PYTHONPATH=... pytest` |
+| Frontend | 9 | ✅ 全部通过 | N/A | `npm test` |
+| Frontend Build | - | ✅ 成功 | N/A | `npm run build` |
+
+### 验证的修复
+
+1. ✅ **Autoformer 自相关层 bug**
+   - 文件：`algorithm/layers/autocorrelation.py`
+   - 验证：`fft_len = max(q_seq_len, k_seq_len)` 已实现
+
+2. ✅ **缺失的数据表**
+   - `backend/app/models/model_metric.py` ✅ 存在
+   - `backend/app/models/data_quality_report.py` ✅ 存在
+   - `backend/alembic/versions/20260312_0003_model_metrics.py` ✅ 存在
+   - `backend/alembic/versions/20260312_0004_data_quality_reports.py` ✅ 存在
+
+3. ✅ **统一存储路径管理**
+   - `backend/app/services/storage.py` ✅ 存在 (4723 字节)
+
+4. ✅ **已弃用 API 清理**
+   - 搜索 `datetime.utcnow()`: 无结果 ✅
+   - 搜索 `freq="H"`: 无结果 ✅
+   - 搜索 `torch.cuda.amp.GradScaler()`: 无结果 ✅
+
+5. ✅ **代码质量**
+   - 搜索项目源代码中的 TODO/FIXME/XXX: 无结果 ✅
+
+### 最终结论
+
+**✅ 所有审计发现的问题已真实修复并验证**
+
+**项目状态：健康，可安全进行新功能开发或部署**
+
+---
+
+*回归测试验证完成时间：2026-03-12 22:37*
