@@ -3,6 +3,8 @@ import type {
   CreateTrainingJobPayload,
   ListQuery,
   ModelTypeItem,
+  ModelVersionCompareRequest,
+  ModelVersionCompareResponse,
   ModelVersionItem,
   PaginatedResponse,
   TrainingJobItem,
@@ -32,5 +34,10 @@ export async function listModelVersions(query: ListQuery = {}): Promise<Paginate
   const response = await http.get<AppResponse<PaginatedResponse<ModelVersionItem>>>('/model-versions', {
     params: query
   })
+  return response.data.data
+}
+
+export async function compareModelVersions(payload: ModelVersionCompareRequest): Promise<ModelVersionCompareResponse> {
+  const response = await http.post<AppResponse<ModelVersionCompareResponse>>('/model-versions/compare', payload)
   return response.data.data
 }

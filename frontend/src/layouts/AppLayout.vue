@@ -20,6 +20,14 @@
           <el-icon><Setting /></el-icon>
           <span>模型配置</span>
         </el-menu-item>
+        <el-menu-item index="/model-compare">
+          <el-icon><Connection /></el-icon>
+          <span>模型对比</span>
+        </el-menu-item>
+        <el-menu-item index="/pipelines">
+          <el-icon><FolderOpened /></el-icon>
+          <span>管道管理</span>
+        </el-menu-item>
         <el-menu-item index="/predictions">
           <el-icon><TrendCharts /></el-icon>
           <span>预测可视化</span>
@@ -60,7 +68,7 @@
 import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataBoard, UploadFilled, Setting, TrendCharts, Operation, DataLine } from '@element-plus/icons-vue'
+import { DataBoard, UploadFilled, Setting, TrendCharts, Operation, DataLine, Connection, FolderOpened } from '@element-plus/icons-vue'
 
 import { useSessionStore } from '@/stores/session'
 

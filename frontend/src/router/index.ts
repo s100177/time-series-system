@@ -52,6 +52,18 @@ export const routes = [
         name: 'batch-predict',
         component: () => import('@/pages/BatchPredictionPage.vue'),
         meta: { title: '批量预测' }
+      },
+      {
+        path: '/model-compare',
+        name: 'model-compare',
+        component: () => import('@/pages/ModelComparePage.vue'),
+        meta: { title: '模型对比分析' }
+      },
+      {
+        path: '/pipelines',
+        name: 'pipelines',
+        component: () => import('@/pages/PipelineManagementPage.vue'),
+        meta: { title: '管道管理' }
       }
     ]
   }

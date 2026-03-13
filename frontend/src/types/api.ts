@@ -278,3 +278,109 @@ export interface MonitoringMetric {
   trend: number
   description: string
 }
+
+// Model Comparison Types
+export interface ModelVersionCompareItem {
+  model_version_id: number
+  model_name: string
+  model_type: string
+  version_no: string
+  metrics: Record<string, number | null>
+  rank?: number | null
+}
+
+export interface ModelComparisonBestModel {
+  model_version_id: number
+  model_name: string
+  primary_metric: string
+  primary_value: number
+}
+
+export interface ModelComparisonSummary {
+  metric_count: number
+  model_count: number
+  split_type: string
+  primary_metric: string
+}
+
+export interface ModelVersionCompareRequest {
+  model_version_ids: number[]
+  metric_names?: string[]
+  split_type?: 'train' | 'val' | 'test'
+}
+
+export interface ModelVersionCompareResponse {
+  models: ModelVersionCompareItem[]
+  best_model: ModelComparisonBestModel
+  comparison_summary: ModelComparisonSummary
+}
+
+// Preprocess Pipeline Types
+export interface PreprocessPipeline {
+  id: number
+  name: string
+  description?: string | null
+  owner_id?: number | null
+  missing_value_strategy: string
+  scaling_strategy: string
+  outlier_strategy: string
+  outlier_threshold: number
+  drop_outliers: boolean
+  fill_value?: number | string | null
+  window_size?: number | null
+  horizon?: number | null
+  feature_columns?: string[] | null
+  usage_count: number
+  last_used_at?: string | null
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface PreprocessPipelineListItem {
+  id: number
+  name: string
+  description?: string | null
+  owner_id?: number | null
+  usage_count: number
+  last_used_at?: string | null
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface PreprocessPipelineCreate {
+  name: string
+  description?: string
+  missing_value_strategy?: 'drop' | 'mean' | 'median' | 'mode' | 'forward_fill' | 'backward_fill' | 'constant'
+  scaling_strategy?: 'none' | 'standard' | 'minmax' | 'robust'
+  outlier_strategy?: 'none' | 'zscore' | 'iqr'
+  outlier_threshold?: number
+  drop_outliers?: boolean
+  fill_value?: number | string
+  window_size?: number
+  horizon?: number
+  feature_columns?: string[]
+}
+
+export interface PreprocessPipelineUpdate {
+  name?: string
+  description?: string
+  missing_value_strategy?: 'drop' | 'mean' | 'median' | 'mode' | 'forward_fill' | 'backward_fill' | 'constant'
+  scaling_strategy?: 'none' | 'standard' | 'minmax' | 'robust'
+  outlier_strategy?: 'none' | 'zscore' | 'iqr'
+  outlier_threshold?: number
+  drop_outliers?: boolean
+  fill_value?: number | string
+  window_size?: number
+  horizon?: number
+  feature_columns?: string[]
+  is_active?: boolean
+}
+
+export interface PreprocessPipelineListResponse {
+  items: PreprocessPipelineListItem[]
+  page: number
+  page_size: number
+  total: number
+}
