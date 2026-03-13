@@ -46,6 +46,12 @@ export const routes = [
         name: 'tasks',
         component: () => import('@/pages/TaskCenterPage.vue'),
         meta: { title: '任务中心' }
+      },
+      {
+        path: '/batch-predict',
+        name: 'batch-predict',
+        component: () => import('@/pages/BatchPredictionPage.vue'),
+        meta: { title: '批量预测' }
       }
     ]
   }

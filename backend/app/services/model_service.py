@@ -21,6 +21,11 @@ from app.schemas.model import (
     ModelMetricListResponse,
     ModelMetricRead,
     ModelRead,
+    ModelVersionCompareRequest,
+    ModelVersionCompareResponse,
+    ModelVersionCompareItem,
+    ModelComparisonBestModel,
+    ModelComparisonSummary,
 )
 from app.services.store import InMemoryStore
 
@@ -391,6 +396,150 @@ class ModelService:
                 details=safe_details,
             )
         )
+
+    async def compare_model_versions(
+        self,
+        payload: ModelVersionCompareRequest,
+        session: AsyncSession | None = None,
+    ) -> ModelVersionCompareResponse:
+        """Compare multiple model versions by their metrics.
+
+        Args:
+            payload: Comparison request with model version IDs and optional filters
+            session: Optional database session
+
+        Returns:
+            ModelVersionCompareResponse with ranked models and best model identification
+
+        Raises:
+            BusinessException: If model versions not found or not ready
+        """
+        close_session = False
+        if session is None:
+            session = AsyncSessionLocal()
+            close_session = True
+
+        try:
+            model_version_ids = payload.model_version_ids
+
+            # Fetch all model versions
+            stmt = select(ModelVersion).where(ModelVersion.id.in_(model_version_ids))
+            result = await session.execute(stmt)
+            versions = result.scalars().all()
+
+            # Validate all versions exist
+            found_ids = {v.id for v in versions}
+            missing_ids = set(model_version_ids) - found_ids
+            if missing_ids:
+                raise BusinessException(
+                    code=ERROR_CODES["RESOURCE_NOT_FOUND"].code,
+                    message=f"model versions not found: {sorted(missing_ids)}",
+                    status_code=ERROR_CODES["RESOURCE_NOT_FOUND"].http_status,
+                    details={"missing_ids": sorted(missing_ids)},
+                )
+
+            # Validate all versions are ready
+            not_ready = [v for v in versions if v.status != "ready"]
+            if not_ready:
+                raise BusinessException(
+                    code=ERROR_CODES["MODEL_VERSION_NOT_READY"].code,
+                    message=f"model versions not ready: {[v.id for v in not_ready]}",
+                    status_code=ERROR_CODES["MODEL_VERSION_NOT_READY"].http_status,
+                    details={"not_ready_ids": [v.id for v in not_ready]},
+                )
+
+            # Fetch metrics for all versions
+            metric_stmt = (
+                select(ModelMetric)
+                .where(
+                    ModelMetric.model_version_id.in_(model_version_ids),
+                    ModelMetric.split_type == payload.split_type,
+                )
+                .order_by(ModelMetric.created_at.desc())
+            )
+            if payload.metric_names:
+                metric_stmt = metric_stmt.where(ModelMetric.metric_name.in_(payload.metric_names))
+
+            metric_result = await session.execute(metric_stmt)
+            all_metrics = metric_result.scalars().all()
+
+            # Group metrics by model version
+            metrics_by_version: dict[int, list[ModelMetric]] = {}
+            for m in all_metrics:
+                if m.model_version_id not in metrics_by_version:
+                    metrics_by_version[m.model_version_id] = []
+                metrics_by_version[m.model_version_id].append(m)
+
+            # Build comparison items
+            comparison_items: list[ModelVersionCompareItem] = []
+            for v in versions:
+                version_metrics = metrics_by_version.get(v.id, [])
+                # Get latest metric for each metric_name (already ordered by created_at desc)
+                latest_metrics: dict[str, ModelMetric] = {}
+                for m in version_metrics:
+                    if m.metric_name not in latest_metrics:
+                        latest_metrics[m.metric_name] = m
+
+                # Build metrics dict
+                target_metrics = payload.metric_names or list(latest_metrics.keys())
+                metrics_dict: dict[str, float | None] = {}
+                for name in target_metrics:
+                    metrics_dict[name] = latest_metrics.get(name, {}).metric_value if name in latest_metrics else None
+
+                comparison_items.append(
+                    ModelVersionCompareItem(
+                        model_version_id=v.id,
+                        model_name=v.model_name,
+                        model_type=v.model_type,
+                        version_no=v.version_no,
+                        metrics=metrics_dict,
+                    )
+                )
+
+            # Determine primary metric for ranking (prefer MSE, then MAE, then first available)
+            primary_metric = None
+            for candidate in ["MSE", "MAE", "MAPE"]:
+                if payload.metric_names is None or candidate in payload.metric_names:
+                    if any(item.metrics.get(candidate) is not None for item in comparison_items):
+                        primary_metric = candidate
+                        break
+
+            if primary_metric is None and comparison_items and comparison_items[0].metrics:
+                primary_metric = next(iter(comparison_items[0].metrics.keys()))
+
+            # Rank models (lower is better for error metrics)
+            def get_ranking_value(item: ModelVersionCompareItem) -> float:
+                val = item.metrics.get(primary_metric)
+                return val if val is not None else float("inf")
+
+            sorted_items = sorted(comparison_items, key=get_ranking_value)
+            for rank, item in enumerate(sorted_items, start=1):
+                item.rank = rank
+
+            # Identify best model
+            best_item = sorted_items[0] if sorted_items else None
+            best_model = None
+            if best_item and best_item.metrics.get(primary_metric) is not None:
+                best_model = ModelComparisonBestModel(
+                    model_version_id=best_item.model_version_id,
+                    model_name=best_item.model_name,
+                    primary_metric=primary_metric,
+                    primary_value=best_item.metrics[primary_metric],
+                )
+
+            return ModelVersionCompareResponse(
+                models=sorted_items,
+                best_model=best_model,
+                comparison_summary=ModelComparisonSummary(
+                    metric_count=len(target_metrics),
+                    model_count=len(versions),
+                    split_type=payload.split_type,
+                    primary_metric=primary_metric or "N/A",
+                ),
+            )
+        finally:
+            if close_session:
+                await session.close()
 
     @staticmethod
     def _validate_split_type(split_type: str | None, *, index: int | None = None) -> None:

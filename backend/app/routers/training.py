@@ -14,6 +14,8 @@ from app.schemas.model import (
     ModelMetricCreate,
     ModelMetricListResponse,
     ModelMetricRead,
+    ModelVersionCompareRequest,
+    ModelVersionCompareResponse,
     ModelVersionDetail,
     ModelVersionListItem,
     TrainingJobCreateRequest,
@@ -227,4 +229,23 @@ async def bulk_create_model_metrics(
         audit=audit,
         session=session,
     )
+    return AppResponse(data=data, request_id=request.state.request_id)
+
+
+@model_versions_router.post(
+    "/compare",
+    response_model=AppResponse[ModelVersionCompareResponse],
+)
+async def compare_model_versions(
+    request: Request,
+    payload: ModelVersionCompareRequest,
+    _: UserClaims = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> AppResponse[ModelVersionCompareResponse]:
+    """Compare multiple model versions by their evaluation metrics.
+
+    Compares metrics across multiple model versions and ranks them.
+    Default ranking uses MSE (lower is better), falls back to MAE/MAPE.
+    """
+    data = await model_service.compare_model_versions(payload, session=session)
     return AppResponse(data=data, request_id=request.state.request_id)

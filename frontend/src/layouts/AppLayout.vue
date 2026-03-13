@@ -28,6 +28,10 @@
           <el-icon><Operation /></el-icon>
           <span>任务中心</span>
         </el-menu-item>
+        <el-menu-item index="/batch-predict">
+          <el-icon><DataLine /></el-icon>
+          <span>批量预测</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
 
@@ -56,6 +60,7 @@
 import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { DataBoard, UploadFilled, Setting, TrendCharts, Operation, DataLine } from '@element-plus/icons-vue'
 
 import { useSessionStore } from '@/stores/session'
 

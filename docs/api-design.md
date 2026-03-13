@@ -179,6 +179,7 @@
 - `GET /model-versions/{version_id}/metrics`：查询模型指标（可按 `metric_name`、`split_type` 过滤）
 - `POST /model-versions/{version_id}/metrics`：创建单条模型指标
 - `POST /model-versions/{version_id}/metrics/bulk`：批量写入模型指标（训练历史）
+- `POST /model-versions/compare`：对比多个模型版本的评估指标
 
 ### 6.4 预测服务
 
@@ -481,6 +482,93 @@
   "page": 1,
   "page_size": 1,
   "total": 1
+}
+```
+
+### 7.6.1 模型对比接口
+
+`POST /api/v1/model-versions/compare`
+
+请求字段：
+
+- `model_version_ids`: 必填，要对比的模型版本 ID 列表（2-10 个）
+- `metric_names`: 可选，要对比的指标名称列表（如 `["MSE", "MAE", "MAPE"]`），默认返回所有指标
+- `split_type`: 可选，数据划分类型，仅允许 `train/val/test`，默认 `test`
+
+校验约束：
+
+- `model_version_ids` 必须提供 2-10 个 ID，否则返回参数校验错误（HTTP `422`）
+- 所有 ID 必须存在且状态为 `ready`，否则返回 `404` 或 `40006`（模型未就绪）
+- `split_type` 非枚举值时返回参数校验错误（HTTP `422`）
+
+排名规则：
+
+- 默认按 `MSE` 升序排名（越小越好）
+- 若 `MSE` 不存在，按 `MAE` 升序
+- 若都不存在，按第一个可用指标升序
+
+响应字段：
+
+- `models`: 模型对比列表，包含：
+  - `model_version_id`: 模型版本 ID
+  - `model_name`: 模型名称
+  - `model_type`: 模型类型
+  - `version_no`: 版本号
+  - `metrics`: 指标字典（`{metric_name: value}`）
+  - `rank`: 排名（1 为最优）
+- `best_model`: 最优模型信息：
+  - `model_version_id`: 最优模型 ID
+  - `model_name`: 最优模型名称
+  - `primary_metric`: 主要对比指标
+  - `primary_value`: 主要指标值
+- `comparison_summary`: 对比摘要：
+  - `metric_count`: 对比指标数量
+  - `model_count`: 对比模型数量
+  - `split_type`: 数据划分类型
+  - `primary_metric`: 主要对比指标
+
+响应示例：
+
+```json
+{
+  "models": [
+    {
+      "model_version_id": 2,
+      "model_name": "autoformer-v1",
+      "model_type": "autoformer",
+      "version_no": "v1",
+      "metrics": {
+        "MSE": 0.0198,
+        "MAE": 0.1234,
+        "MAPE": 0.0489
+      },
+      "rank": 1
+    },
+    {
+      "model_version_id": 1,
+      "model_name": "informer-v1",
+      "model_type": "informer",
+      "version_no": "v1",
+      "metrics": {
+        "MSE": 0.0234,
+        "MAE": 0.1456,
+        "MAPE": 0.0523
+      },
+      "rank": 2
+    }
+  ],
+  "best_model": {
+    "model_version_id": 2,
+    "model_name": "autoformer-v1",
+    "primary_metric": "MSE",
+    "primary_value": 0.0198
+  },
+  "comparison_summary": {
+    "metric_count": 3,
+    "model_count": 2,
+    "split_type": "test",
+    "primary_metric": "MSE"
+  }
 }
 ```
 

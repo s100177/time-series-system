@@ -124,3 +124,48 @@ class ModelMetricListResponse(BaseModel):
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
     total: int
+
+
+class ModelVersionCompareItem(BaseModel):
+    """Single model version in comparison result."""
+
+    model_version_id: int
+    model_name: str
+    model_type: str
+    version_no: str
+    metrics: dict[str, float | None]
+    rank: int | None = None
+
+
+class ModelComparisonBestModel(BaseModel):
+    """Best model in comparison."""
+
+    model_version_id: int
+    model_name: str
+    primary_metric: str
+    primary_value: float
+
+
+class ModelComparisonSummary(BaseModel):
+    """Comparison summary metadata."""
+
+    metric_count: int
+    model_count: int
+    split_type: str
+    primary_metric: str
+
+
+class ModelVersionCompareRequest(BaseModel):
+    """Request schema for model version comparison."""
+
+    model_version_ids: list[int] = Field(min_length=2, max_length=10)
+    metric_names: list[str] | None = None
+    split_type: Literal["train", "val", "test"] = "test"
+
+
+class ModelVersionCompareResponse(BaseModel):
+    """Response schema for model version comparison."""
+
+    models: list[ModelVersionCompareItem]
+    best_model: ModelComparisonBestModel
+    comparison_summary: ModelComparisonSummary

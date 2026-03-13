@@ -17,7 +17,7 @@ from app.models.dataset_version import DatasetVersion
 from app.models.model_metric import ModelMetric
 from app.models.model_version import ModelVersion
 from app.schemas.auth import UserClaims
-from app.schemas.model import ModelMetricCreate
+from app.schemas.model import ModelMetricCreate, ModelVersionCompareRequest
 from app.services.dataset_service import AuditContext as DatasetAuditContext, DatasetService
 from app.services.model_service import AuditContext as ModelAuditContext, ModelService
 
@@ -440,3 +440,213 @@ async def test_trigger_preprocess_api_rejects_when_active_task_exists(client: ht
         assert payload["details"]["active_task_run_id"] == 77
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_compare_model_versions_api_success(client: httpx.AsyncClient) -> None:
+    """Test model comparison API returns ranked results."""
+    now = datetime.now(UTC)
+
+    session = FakeWriteSession()
+
+    # Create model versions
+    v1 = ModelVersion(
+        id=1,
+        model_name="informer-v1",
+        model_type="informer",
+        version_no="v1",
+        status="ready",
+        created_at=now,
+        updated_at=now,
+    )
+    v2 = ModelVersion(
+        id=2,
+        model_name="autoformer-v1",
+        model_type="autoformer",
+        version_no="v1",
+        status="ready",
+        created_at=now,
+        updated_at=now,
+    )
+    session._get_results[(ModelVersion, 1)] = v1
+    session._get_results[(ModelVersion, 2)] = v2
+
+    # Create metrics for both models (v2 has better MSE)
+    m1_mse = ModelMetric(id=1, model_version_id=1, metric_name="MSE", metric_value=0.0234, split_type="test", created_at=now)
+    m1_mae = ModelMetric(id=2, model_version_id=1, metric_name="MAE", metric_value=0.1456, split_type="test", created_at=now)
+    m2_mse = ModelMetric(id=3, model_version_id=2, metric_name="MSE", metric_value=0.0198, split_type="test", created_at=now)
+    m2_mae = ModelMetric(id=4, model_version_id=2, metric_name="MAE", metric_value=0.1234, split_type="test", created_at=now)
+
+    session._execute_results = [
+        FakeScalarResult([v1, v2]),  # Model versions query
+        FakeScalarResult([m1_mse, m1_mae, m2_mse, m2_mae]),  # Metrics query
+    ]
+
+    async def override_user() -> UserClaims:
+        return UserClaims(sub="qa@example.com", uid=101, email="qa@example.com", role="admin")
+
+    async def override_session():
+        yield session
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_async_session] = override_session
+    try:
+        response = await client.post(
+            "/api/v1/model-versions/compare",
+            headers={"Authorization": "Bearer test-token"},
+            json={"model_version_ids": [1, 2], "metric_names": ["MSE", "MAE"], "split_type": "test"},
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["code"] == 0
+        data = payload["data"]
+
+        # Check models are returned
+        assert len(data["models"]) == 2
+        assert data["models"][0]["rank"] == 1  # v2 should be first (better MSE)
+        assert data["models"][0]["model_version_id"] == 2
+        assert data["models"][0]["metrics"]["MSE"] == 0.0198
+
+        assert data["models"][1]["rank"] == 2
+        assert data["models"][1]["model_version_id"] == 1
+        assert data["models"][1]["metrics"]["MSE"] == 0.0234
+
+        # Check best model
+        assert data["best_model"]["model_version_id"] == 2
+        assert data["best_model"]["primary_metric"] == "MSE"
+        assert data["best_model"]["primary_value"] == 0.0198
+
+        # Check summary
+        assert data["comparison_summary"]["model_count"] == 2
+        assert data["comparison_summary"]["metric_count"] == 2
+        assert data["comparison_summary"]["split_type"] == "test"
+        assert data["comparison_summary"]["primary_metric"] == "MSE"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_compare_model_versions_api_rejects_single_model(client: httpx.AsyncClient) -> None:
+    """Test model comparison API rejects single model (requires 2-10)."""
+    async def override_user() -> UserClaims:
+        return UserClaims(sub="qa@example.com", uid=101, email="qa@example.com", role="admin")
+
+    async def override_session():
+        yield FakeWriteSession()
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_async_session] = override_session
+    try:
+        response = await client.post(
+            "/api/v1/model-versions/compare",
+            headers={"Authorization": "Bearer test-token"},
+            json={"model_version_ids": [1]},
+        )
+
+        assert response.status_code == 422
+        payload = response.json()
+        assert payload["code"] == ERROR_CODES["VALIDATION_ERROR"].code
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_compare_model_versions_api_rejects_missing_model(client: httpx.AsyncClient) -> None:
+    """Test model comparison API returns 404 for missing model versions."""
+    now = datetime.now(UTC)
+    session = FakeWriteSession()
+
+    # Only v1 exists, v999 does not
+    v1 = ModelVersion(id=1, model_name="informer-v1", model_type="informer", version_no="v1", status="ready", created_at=now, updated_at=now)
+    session._get_results[(ModelVersion, 1)] = v1
+    session._execute_results = [FakeScalarResult([v1])]
+
+    async def override_user() -> UserClaims:
+        return UserClaims(sub="qa@example.com", uid=101, email="qa@example.com", role="admin")
+
+    async def override_session():
+        yield session
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_async_session] = override_session
+    try:
+        response = await client.post(
+            "/api/v1/model-versions/compare",
+            headers={"Authorization": "Bearer test-token"},
+            json={"model_version_ids": [1, 999]},
+        )
+
+        assert response.status_code == 404
+        payload = response.json()
+        assert payload["code"] == ERROR_CODES["RESOURCE_NOT_FOUND"].code
+        assert 999 in payload["details"]["missing_ids"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_compare_model_versions_api_rejects_not_ready_model(client: httpx.AsyncClient) -> None:
+    """Test model comparison API rejects models that are not ready."""
+    now = datetime.now(UTC)
+    session = FakeWriteSession()
+
+    # v1 is ready, v2 is still training
+    v1 = ModelVersion(id=1, model_name="informer-v1", model_type="informer", version_no="v1", status="ready", created_at=now, updated_at=now)
+    v2 = ModelVersion(id=2, model_name="autoformer-v1", model_type="autoformer", version_no="v1", status="training", created_at=now, updated_at=now)
+    session._get_results[(ModelVersion, 1)] = v1
+    session._get_results[(ModelVersion, 2)] = v2
+    session._execute_results = [FakeScalarResult([v1, v2])]
+
+    async def override_user() -> UserClaims:
+        return UserClaims(sub="qa@example.com", uid=101, email="qa@example.com", role="admin")
+
+    async def override_session():
+        yield session
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_async_session] = override_session
+    try:
+        response = await client.post(
+            "/api/v1/model-versions/compare",
+            headers={"Authorization": "Bearer test-token"},
+            json={"model_version_ids": [1, 2]},
+        )
+
+        assert response.status_code == 409
+        payload = response.json()
+        assert payload["code"] == ERROR_CODES["MODEL_VERSION_NOT_READY"].code
+        assert 2 in payload["details"]["not_ready_ids"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_model_service_compare_model_versions_basic() -> None:
+    """Test service layer comparison with basic metrics."""
+    now = datetime.now(UTC)
+    session = FakeWriteSession()
+
+    v1 = ModelVersion(id=1, model_name="informer-v1", model_type="informer", version_no="v1", status="ready", created_at=now, updated_at=now)
+    v2 = ModelVersion(id=2, model_name="autoformer-v1", model_type="autoformer", version_no="v1", status="ready", created_at=now, updated_at=now)
+    session._get_results[(ModelVersion, 1)] = v1
+    session._get_results[(ModelVersion, 2)] = v2
+
+    m1 = ModelMetric(id=1, model_version_id=1, metric_name="MSE", metric_value=0.05, split_type="test", created_at=now)
+    m2 = ModelMetric(id=2, model_version_id=2, metric_name="MSE", metric_value=0.03, split_type="test", created_at=now)
+    session._execute_results = [
+        FakeScalarResult([v1, v2]),
+        FakeScalarResult([m1, m2]),
+    ]
+
+    service = ModelService()
+    payload = ModelVersionCompareRequest(model_version_ids=[1, 2], split_type="test")
+
+    result = await service.compare_model_versions(payload, session=session)
+
+    assert len(result.models) == 2
+    assert result.models[0].rank == 1
+    assert result.models[0].model_version_id == 2  # Better MSE
+    assert result.best_model.model_version_id == 2
+    assert result.best_model.primary_metric == "MSE"
+    assert result.best_model.primary_value == 0.03
