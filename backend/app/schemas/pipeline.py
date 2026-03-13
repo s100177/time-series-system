@@ -67,7 +67,7 @@ class PreprocessPipelineRead(BaseModel):
     outlier_strategy: str
     outlier_threshold: float
     drop_outliers: bool
-    fill_value: dict[str, Any] | None = None
+    fill_value: float | int | str | None = None
     window_size: int | None = None
     horizon: int | None = None
     feature_columns: list[str] | None = None
