@@ -40,12 +40,17 @@ class PreprocessPipelineService:
         existing = (await session.execute(stmt)).scalar_one_or_none()
         if existing is not None:
             raise BusinessException(
-                code=ERROR_CODES["RESOURCE_EXISTS"].code,
+                code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].code,
                 message=f"pipeline with name '{name}' already exists",
-                status_code=ERROR_CODES["RESOURCE_EXISTS"].http_status,
+                status_code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].http_status,
                 details={"name": name, "owner_id": owner_id},
             )
 
+        # Wrap scalar fill_value in dict for consistent JSONB storage
+        fill_value = config.fill_value
+        if fill_value is not None and not isinstance(fill_value, dict):
+            fill_value = {"value": fill_value}
+        
         pipeline = PreprocessPipeline(
             name=name,
             description=description,
@@ -55,7 +60,7 @@ class PreprocessPipelineService:
             outlier_strategy=config.outlier_strategy,
             outlier_threshold=float(config.outlier_threshold),
             drop_outliers=config.drop_outliers,
-            fill_value=config.fill_value,
+            fill_value=fill_value,
             window_size=config.window_size,
             horizon=config.horizon,
             feature_columns=config.feature_columns if config.feature_columns else None,
@@ -189,9 +194,9 @@ class PreprocessPipelineService:
                 duplicate = (await session.execute(duplicate_stmt)).scalar_one_or_none()
                 if duplicate is not None:
                     raise BusinessException(
-                        code=ERROR_CODES["RESOURCE_EXISTS"].code,
+                        code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].code,
                         message=f"pipeline with name '{name}' already exists",
-                        status_code=ERROR_CODES["RESOURCE_EXISTS"].http_status,
+                        status_code=ERROR_CODES["RESOURCE_ALREADY_EXISTS"].http_status,
                         details={"name": name},
                     )
             update_data["name"] = name
@@ -203,13 +208,18 @@ class PreprocessPipelineService:
             update_data["is_active"] = is_active
         
         if config is not None:
+            # Wrap scalar fill_value in dict for consistent JSONB storage
+            fill_value = config.fill_value
+            if fill_value is not None and not isinstance(fill_value, dict):
+                fill_value = {"value": fill_value}
+            
             update_data.update({
                 "missing_value_strategy": config.missing_value_strategy,
                 "scaling_strategy": config.scaling_strategy,
                 "outlier_strategy": config.outlier_strategy,
                 "outlier_threshold": float(config.outlier_threshold),
                 "drop_outliers": config.drop_outliers,
-                "fill_value": config.fill_value,
+                "fill_value": fill_value,
                 "window_size": config.window_size,
                 "horizon": config.horizon,
                 "feature_columns": config.feature_columns if config.feature_columns else None,
@@ -277,13 +287,18 @@ class PreprocessPipelineService:
 
     def to_config_request(self, pipeline: PreprocessPipeline) -> PreprocessConfigRequest:
         """Convert a pipeline to a PreprocessConfigRequest."""
+        # Extract scalar fill_value from dict storage if needed
+        fill_value = pipeline.fill_value
+        if isinstance(fill_value, dict) and "value" in fill_value:
+            fill_value = fill_value["value"]
+        
         return PreprocessConfigRequest(
             missing_value_strategy=pipeline.missing_value_strategy,
             scaling_strategy=pipeline.scaling_strategy,
             outlier_strategy=pipeline.outlier_strategy,
             outlier_threshold=pipeline.outlier_threshold,
             drop_outliers=pipeline.drop_outliers,
-            fill_value=pipeline.fill_value,
+            fill_value=fill_value,
             window_size=pipeline.window_size,
             horizon=pipeline.horizon,
             feature_columns=pipeline.feature_columns or [],
