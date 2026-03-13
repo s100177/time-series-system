@@ -43,6 +43,13 @@ def get_audit_context(request: Request) -> Any:
     )
 
 
+def _extract_fill_value(raw_value: dict | float | int | str | None) -> float | int | str | None:
+    """Extract scalar fill_value from dict storage if needed."""
+    if isinstance(raw_value, dict) and "value" in raw_value:
+        return raw_value["value"]
+    return raw_value
+
+
 router = APIRouter(tags=["preprocess-pipelines"])
 
 
