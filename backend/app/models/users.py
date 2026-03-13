@@ -27,3 +27,4 @@ class User(Base):
     dataset_versions_created: Mapped[list["DatasetVersion"]] = relationship(back_populates="creator")
     task_runs_requested: Mapped[list["TaskRun"]] = relationship(back_populates="requester")
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
+    preprocess_pipelines: Mapped[list["PreprocessPipeline"]] = relationship(back_populates="owner")

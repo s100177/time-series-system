@@ -219,10 +219,19 @@ npm --prefix frontend run test:e2e
 | 无法直连 PostgreSQL | 无法运行真实 DB 集成测试 | 在 CI 环境中补充 Testcontainers 测试 |
 | 无法安装新依赖 | 无法使用 `aiosqlite` 等替代方案 | 保持当前 mock 策略 |
 
-### 6.2 后续改进建议
+### 6.2 P1 功能实现状态
+
+| 功能 | 状态 | 说明 |
+|-----|------|------|
+| 预处理管道保存和复用 | ✅ 已完成 | 2026-03-13 实现，包含 CRUD API、服务层、数据库模型 |
+| 模型对比分析 | ⏳ 待实现 | P1 优先级 |
+| 前端训练页面 `/train` | ⏳ 待实现 | P1 优先级 |
+| 前端批量预测页面 `/batch-predict` | ⏳ 待实现 | P1 优先级 |
+
+### 6.3 后续改进建议
 
 1. **中优先级:**
-   - 在 CI 中补充真实 PostgreSQL 集成测试（使用 Testcontainers）
+   - 在 CI 中补充真实 PostgreSQL 集成测试（使用 Testcontainers）- 特别是管道 CRUD 测试
    - 补充边界条件测试（空输入、超大输入、非法格式）
    - 添加性能基准测试（locust/pytest-benchmark）
 
@@ -230,6 +239,8 @@ npm --prefix frontend run test:e2e
    - 实现契约测试（OpenAPI schema 验证）
    - 添加真实 Celery 异步任务测试（需 Redis + Worker）
    - 前端分包优化（消除 chunk size warning）
+   - 管道版本管理（支持配置历史）
+   - 管道分享机制（公开/私有）
 
 ---
 

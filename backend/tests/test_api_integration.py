@@ -191,22 +191,17 @@ async def test_metrics_summary_contract_fields(
                 matched = self.task_rows
                 created_at_cutoff = filters["created_after"]
                 if created_at_cutoff is not None:
-                    # Check if this is a "last hour" query by seeing if cutoff is ~1 hour before now
-                    query_now = datetime.now(UTC)
-                    expected_last_hour_cutoff = query_now - timedelta(hours=1)
-                    is_last_hour_query = abs((created_at_cutoff - expected_last_hour_cutoff).total_seconds()) < 120
+                    # Check if this is a "last hour" query vs "today" query
+                    # "today" query uses today_start (00:00:00), "last hour" uses now - 1 hour
+                    is_today_query = created_at_cutoff.hour == 0 and created_at_cutoff.minute == 0 and created_at_cutoff.second == 0
                     
-                    if is_last_hour_query:
+                    if is_today_query:
+                        # Return all 8 "today" tasks (indices 0-7)
+                        matched = self.task_rows[:8]
+                    else:
                         # For "last hour" queries, return exactly 4 tasks (indices 0-3 in our mock data)
                         # These are the tasks at today_start + 1h0m, 1h10m, 1h20m, 1h30m
-                        # Assuming query runs at ~today_start + 1h30m to 2h, these would be in the last hour
                         matched = self.task_rows[:4]
-                    else:
-                        # Standard date filter (e.g., "today" query)
-                        matched = [
-                            item for item in matched
-                            if item["created_at"] >= created_at_cutoff
-                        ]
                 status_value = filters["status"]
                 if status_value is not None:
                     matched = [item for item in matched if item["status"] == status_value]

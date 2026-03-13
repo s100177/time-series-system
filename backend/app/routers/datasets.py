@@ -19,6 +19,7 @@ from app.schemas.dataset import (
     PreprocessConfigRequest,
 )
 from app.services.dataset_service import AuditContext, DatasetService
+from app.services.pipeline_service import PreprocessPipelineService
 
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -67,6 +68,10 @@ async def upload_dataset(
         description="Repeated field values, or a single JSON array/comma-separated string",
     ),
     frequency: str = Form(...),
+    pipeline_id: int | None = Form(
+        default=None,
+        description="ID of a preprocess pipeline to reuse configuration from",
+    ),
     claims: UserClaims = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> AppResponse[DatasetUploadResponse]:
@@ -84,11 +89,20 @@ async def upload_dataset(
         user_agent=request.headers.get("user-agent"),
     )
 
+    # Determine preprocessing configuration
+    if pipeline_id is not None:
+        pipeline_service = PreprocessPipelineService()
+        pipeline = await pipeline_service.get_pipeline(session, pipeline_id)
+        config = pipeline_service.to_config_request(pipeline)
+        await pipeline_service.increment_usage(session, pipeline_id)
+    else:
+        config = PreprocessConfigRequest()
+
     version = await service.create_dataset_with_file(session, file=file, metadata=metadata, audit=audit)
     preprocess_task = await service.trigger_preprocess(
         session,
         version_id=version.id,
-        config=PreprocessConfigRequest(),
+        config=config,
         audit=audit,
     )
     return AppResponse(

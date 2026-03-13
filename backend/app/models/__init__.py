@@ -6,6 +6,7 @@ from app.models.model_metric import ModelMetric
 from app.models.model_version import ModelVersion
 from app.models.prediction_job import PredictionJob
 from app.models.preprocess_job import PreprocessJob
+from app.models.preprocess_pipeline import PreprocessPipeline
 from app.models.task_run import TaskRun
 from app.models.task_log import TaskLog
 from app.models.time_series import (
@@ -26,6 +27,7 @@ __all__ = [
     "ModelVersion",
     "PredictionJob",
     "PreprocessJob",
+    "PreprocessPipeline",
     "TaskRun",
     "TaskLog",
     "PredictionPoint",

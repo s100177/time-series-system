@@ -148,6 +148,14 @@
 - `GET /auth/me`：获取当前用户信息
 - `POST /auth/token`：兼容历史调用（deprecated，仍需记录审计日志）
 
+### 6.8 预处理管道
+
+- `POST /preprocess-pipelines`：创建预处理管道
+- `GET /preprocess-pipelines`：管道列表（支持分页、关键字、所有者过滤）
+- `GET /preprocess-pipelines/{id}`：管道详情
+- `PUT /preprocess-pipelines/{id}`：更新管道
+- `DELETE /preprocess-pipelines/{id}`：删除管道（软删除）
+
 ### 6.2 数据集管理
 
 - `POST /datasets/upload`：上传数据集文件并创建数据集版本，同时自动触发预处理任务
@@ -479,6 +487,119 @@
 ### 7.7 质量报告接口
 
 `GET /api/v1/dataset-versions/{version_id}/quality-reports`
+
+请求参数：
+
+- `page`：页码，从 `1` 开始，默认 `1`
+- `page_size`：每页条数，默认 `20`，最大 `100`
+- `report_type`：可选，`completeness/uniqueness/freshness/accuracy`
+
+校验约束：
+
+- `report_type` 传入非枚举值时，接口应返回参数校验错误（HTTP `422`）。
+- 该枚举约束属于领域数据约束，除 API 入参外，服务层直接写入也必须执行同样校验。
+
+响应字段：
+
+- `reports`
+- `page`
+- `page_size`
+- `total`
+
+`POST /api/v1/dataset-versions/{version_id}/quality-reports`
+
+请求字段：
+
+- `report_type`：仅允许 `completeness/uniqueness/freshness/accuracy`
+- `overall_score`：可选，0-1
+- `metrics`：指标字典
+- `issues`：可选，问题字典
+- `recommendations`：可选，建议字典
+
+响应字段：
+
+- `id`
+- `dataset_version_id`
+- `report_type`
+- `overall_score`
+- `created_at`
+
+### 7.8 预处理管道接口
+
+`POST /api/v1/preprocess-pipelines`
+
+请求字段：
+
+- `name`：管道名称（1-255 字符）
+- `description`：可选，描述（最大 2000 字符）
+- `missing_value_strategy`：缺失值策略，仅允许 `drop/mean/median/mode/forward_fill/backward_fill/constant`
+- `scaling_strategy`：归一化策略，仅允许 `none/standard/minmax/robust`，默认 `standard`
+- `outlier_strategy`：异常值策略，仅允许 `none/zscore/iqr`，默认 `none`
+- `outlier_threshold`：异常值阈值，默认 `3.0`
+- `drop_outliers`：是否删除异常值，默认 `false`
+- `fill_value`：可选，常数值填充时的填充值
+- `window_size`：可选，滑窗大小
+- `horizon`：可选，预测步长
+- `feature_columns`：可选，特征列列表
+
+响应字段：
+
+- `id`
+- `name`
+- `description`
+- `owner_id`
+- `missing_value_strategy`
+- `scaling_strategy`
+- `outlier_strategy`
+- `outlier_threshold`
+- `drop_outliers`
+- `fill_value`
+- `window_size`
+- `horizon`
+- `feature_columns`
+- `usage_count`
+- `last_used_at`
+- `is_active`
+- `created_at`
+- `updated_at`
+
+`GET /api/v1/preprocess-pipelines`
+
+请求参数：
+
+- `page`：页码，从 `1` 开始，默认 `1`
+- `page_size`：每页条数，默认 `20`，最大 `100`
+- `keyword`：可选，按名称或描述关键字搜索
+- `owner_id`：可选，按所有者过滤
+- `include_inactive`：可选，是否包含非活跃管道，默认 `false`
+
+响应字段：
+
+- `items`：管道列表项（`id/name/description/owner_id/usage_count/last_used_at/is_active/created_at/updated_at`）
+- `page`
+- `page_size`
+- `total`
+
+`GET /api/v1/preprocess-pipelines/{id}`
+
+响应字段：同创建响应
+
+`PUT /api/v1/preprocess-pipelines/{id}`
+
+请求字段：同创建字段，所有字段可选
+
+响应字段：同创建响应
+
+`DELETE /api/v1/preprocess-pipelines/{id}`
+
+响应：`204 No Content`
+
+**上传数据集时引用管道：**
+
+`POST /api/v1/datasets/upload` 支持可选字段：
+
+- `pipeline_id`：可选，预处理的管道 ID。若提供，则使用该管道的配置执行预处理，并递增管道使用计数。
+
 
 请求参数：
 
