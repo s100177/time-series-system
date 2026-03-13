@@ -390,3 +390,345 @@ async def test_increment_usage(
     # but we can ensure it doesn't raise
     await service.increment_usage(session, 1)
     assert True  # If we got here, it worked
+
+
+@pytest.mark.anyio
+async def test_create_pipeline_with_scalar_fill_value_wrapping(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+    test_user: User,
+) -> None:
+    """Test that scalar fill_value is wrapped in dict for JSONB storage."""
+    config = _create_config(fill_value=0.5)  # Scalar value
+
+    pipeline = await service.create_pipeline(
+        session,
+        name="fill-value-test",
+        config=config,
+        owner_id=test_user.id,
+    )
+
+    # fill_value should be wrapped in dict
+    assert pipeline.fill_value == {"value": 0.5}
+
+
+@pytest.mark.anyio
+async def test_create_pipeline_with_audit_log(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+    test_user: User,
+) -> None:
+    """Test that audit log is created when audit context is provided."""
+    config = _create_config()
+    audit = SimpleNamespace(
+        request_id="req-123",
+        user_id=test_user.id,
+        ip_address="127.0.0.1",
+        user_agent="test-agent",
+    )
+
+    pipeline = await service.create_pipeline(
+        session,
+        name="audit-test",
+        config=config,
+        owner_id=test_user.id,
+        audit=audit,
+    )
+
+    # Verify audit log was added
+    assert len(session.added) == 1  # audit log entry
+    audit_log = session.added[0]
+    assert audit_log.action == "create_preprocess_pipeline"
+    assert audit_log.resource_type == "preprocess_pipeline"
+    assert audit_log.request_id == "req-123"
+
+
+@pytest.mark.anyio
+async def test_list_pipelines_with_keyword_filter(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test listing pipelines with keyword search."""
+    session._execute_results = [
+        FakeScalarResult(1),  # count
+        FakeScalarResult([]),  # results
+    ]
+
+    result = await service.list_pipelines(session, keyword="test")
+
+    assert result.page == 1
+    assert result.page_size == 20
+    assert result.total == 1
+
+
+@pytest.mark.anyio
+async def test_list_pipelines_with_owner_filter(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test listing pipelines filtered by owner."""
+    session._execute_results = [
+        FakeScalarResult(2),  # count
+        FakeScalarResult([]),  # results
+    ]
+
+    result = await service.list_pipelines(session, owner_id=42)
+
+    assert result.total == 2
+
+
+@pytest.mark.anyio
+async def test_list_pipelines_include_inactive(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test listing pipelines including inactive ones."""
+    session._execute_results = [
+        FakeScalarResult(5),  # count
+        FakeScalarResult([]),  # results
+    ]
+
+    result = await service.list_pipelines(session, include_inactive=True)
+
+    assert result.total == 5
+
+
+@pytest.mark.anyio
+async def test_list_pipelines_with_pagination(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test listing pipelines with custom pagination."""
+    session._execute_results = [
+        FakeScalarResult(50),  # count
+        FakeScalarResult([]),  # results
+    ]
+
+    result = await service.list_pipelines(session, page=2, page_size=10)
+
+    assert result.page == 2
+    assert result.page_size == 10
+    assert result.total == 50
+
+
+@pytest.mark.anyio
+async def test_update_pipeline_duplicate_name_check(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test that updating to a duplicate name raises BusinessException."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="original-name",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    # Setup mock to return existing pipeline with same name
+    existing = PreprocessPipeline(
+        name="duplicate-name",
+        owner_id=1,
+        is_active=True,
+    )
+    existing.id = 2
+    session._execute_results = [FakeScalarResult(existing)]
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.update_pipeline(
+            session,
+            1,
+            name="duplicate-name",  # Try to rename to existing name
+        )
+
+    assert "already exists" in exc_info.value.message
+
+
+@pytest.mark.anyio
+async def test_update_pipeline_with_audit_log(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test that audit log is created when updating with audit context."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="update-audit-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    audit = SimpleNamespace(
+        request_id="req-456",
+        user_id=1,
+        ip_address="127.0.0.1",
+        user_agent="test-agent",
+    )
+
+    await service.update_pipeline(
+        session,
+        1,
+        name="updated-name",
+        audit=audit,
+    )
+
+    # Verify audit log was added
+    assert len(session.added) == 1
+    audit_log = session.added[0]
+    assert audit_log.action == "update_preprocess_pipeline"
+    assert audit_log.request_id == "req-456"
+
+
+@pytest.mark.anyio
+async def test_delete_pipeline_with_audit_log(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test that audit log is created when deleting with audit context."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="delete-audit-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    audit = SimpleNamespace(
+        request_id="req-789",
+        user_id=1,
+        ip_address="127.0.0.1",
+        user_agent="test-agent",
+    )
+
+    await service.delete_pipeline(session, 1, audit=audit)
+
+    assert pipeline.is_active is False
+    assert len(session.added) == 1
+    audit_log = session.added[0]
+    assert audit_log.action == "delete_preprocess_pipeline"
+    assert audit_log.request_id == "req-789"
+
+
+@pytest.mark.anyio
+async def test_to_config_request_with_dict_fill_value(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test conversion when fill_value is stored as dict."""
+    pipeline = PreprocessPipeline(
+        name="dict-fill-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+        outlier_strategy="none",
+        outlier_threshold=3.0,
+        drop_outliers=False,
+        fill_value={"value": 42.0},  # Dict storage
+        window_size=96,
+        horizon=24,
+        feature_columns=["load"],
+        usage_count=0,
+        last_used_at=None,
+    )
+    pipeline.id = 1
+
+    converted = service.to_config_request(pipeline)
+
+    # Should extract scalar from dict
+    assert converted.fill_value == 42.0
+
+
+@pytest.mark.anyio
+async def test_update_pipeline_with_dict_fill_value_no_wrapping(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test that dict fill_value is not double-wrapped during update."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="dict-fill-update-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    # Create config with dict fill_value (already wrapped)
+    config = _create_config()
+    config.fill_value = {"value": 99.0}  # Already a dict
+
+    await service.update_pipeline(
+        session,
+        1,
+        config=config,
+    )
+
+    # fill_value should remain as dict, not double-wrapped
+    assert pipeline.fill_value == {"value": 99.0}
+
+
+@pytest.mark.anyio
+async def test_update_pipeline_is_active_flag(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test updating the is_active flag (covers line 208)."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="active-flag-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    await service.update_pipeline(
+        session,
+        1,
+        is_active=False,  # Deactivate the pipeline
+    )
+
+    assert pipeline.is_active is False
+
+
+@pytest.mark.anyio
+async def test_update_pipeline_fill_value_wrapping(
+    session: FakeSession,
+    service: PreprocessPipelineService,
+) -> None:
+    """Test that scalar fill_value is wrapped in dict during update."""
+    # Setup existing pipeline
+    pipeline = PreprocessPipeline(
+        name="fill-update-test",
+        owner_id=1,
+        is_active=True,
+        missing_value_strategy="mean",
+        scaling_strategy="standard",
+    )
+    pipeline.id = 1
+    session._objects[1] = pipeline
+
+    new_config = _create_config(fill_value=99.0)  # Scalar value
+
+    await service.update_pipeline(
+        session,
+        1,
+        config=new_config,
+    )
+
+    # fill_value should be wrapped in dict
+    assert pipeline.fill_value == {"value": 99.0}
