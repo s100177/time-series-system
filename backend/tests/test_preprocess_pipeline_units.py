@@ -373,23 +373,15 @@ async def test_increment_usage(
     session: FakeSession,
     service: PreprocessPipelineService,
 ) -> None:
-    """Test that increment_usage executes without error."""
-    # Setup existing pipeline
-    pipeline = PreprocessPipeline(
-        name="usage-test",
-        owner_id=1,
-        is_active=True,
-        missing_value_strategy="mean",
-        scaling_strategy="standard",
-        usage_count=0,
-    )
-    pipeline.id = 1
-    session._objects[1] = pipeline
-
-    # This uses UPDATE statement which our mock can't fully verify,
-    # but we can ensure it doesn't raise
+    """Test increment_usage builds UPDATE for target pipeline and usage fields."""
     await service.increment_usage(session, 1)
-    assert True  # If we got here, it worked
+
+    assert len(session.executed_statements) == 1
+    stmt = session.executed_statements[0]
+    assert stmt.table.name == "preprocess_pipelines"
+    assert any(getattr(clause.right, "value", None) == 1 for clause in stmt._where_criteria)
+    updated_columns = {column.name for column in stmt._values}
+    assert {"usage_count", "last_used_at"}.issubset(updated_columns)
 
 
 @pytest.mark.anyio

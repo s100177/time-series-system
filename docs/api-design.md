@@ -616,6 +616,11 @@
 
 `POST /api/v1/preprocess-pipelines`
 
+鉴权与审计约束：
+
+- `preprocess-pipelines` 资源的所有接口均需 JWT Bearer Token。
+- 写操作（`POST/PUT/DELETE`）必须记录审计日志，`user_id` 来源于 JWT claims，`request_id` 来源于请求上下文（`X-Request-Id` 透传或服务端生成值）。
+
 请求字段：
 
 - `name`：管道名称（1-255 字符）

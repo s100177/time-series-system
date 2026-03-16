@@ -1,0 +1,6 @@
+<testsuites id="" name="" tests="1" failures="0" skipped="0" errors="0" time="3.1063959999999997">
+<testsuite name="app.e2e.spec.ts" timestamp="2026-03-13T10:55:30.671Z" hostname="chromium" tests="1" failures="0" skipped="0" time="1.981" errors="0">
+<testcase name="completes current console workflow with canonical v1 APIs" classname="app.e2e.spec.ts" time="1.981">
+</testcase>
+</testsuite>
+</testsuites>

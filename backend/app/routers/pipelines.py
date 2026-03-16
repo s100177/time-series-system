@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+from dataclasses import dataclass
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import get_current_user
 from app.database import get_db_session
+from app.schemas.auth import UserClaims
 from app.schemas.common import AppResponse
 from app.schemas.pipeline import (
     PreprocessPipelineCreate,
-    PreprocessPipelineListItem,
     PreprocessPipelineListResponse,
     PreprocessPipelineRead,
     PreprocessPipelineUpdate,
@@ -21,26 +23,12 @@ def get_pipeline_service() -> PreprocessPipelineService:
     return PreprocessPipelineService()
 
 
-def get_audit_context(request: Request) -> Any:
-    """Extract audit context from request."""
-    from dataclasses import dataclass
-    
-    @dataclass(slots=True)
-    class AuditContext:
-        request_id: str
-        user_id: int | None
-        ip_address: str | None
-        user_agent: str | None
-    
-    # Extract user_id from request state (set by auth middleware)
-    user_id = getattr(request.state, "user_id", None)
-    
-    return AuditContext(
-        request_id=request.headers.get("X-Request-Id", ""),
-        user_id=user_id,
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("User-Agent"),
-    )
+@dataclass(slots=True)
+class AuditContext:
+    request_id: str
+    user_id: int | None
+    ip_address: str | None
+    user_agent: str | None
 
 
 def _extract_fill_value(raw_value: dict | float | int | str | None) -> float | int | str | None:
@@ -50,7 +38,16 @@ def _extract_fill_value(raw_value: dict | float | int | str | None) -> float | i
     return raw_value
 
 
-router = APIRouter(tags=["preprocess-pipelines"])
+def _build_audit_context(request: Request, claims: UserClaims) -> AuditContext:
+    return AuditContext(
+        request_id=request.state.request_id,
+        user_id=claims.uid,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("User-Agent"),
+    )
+
+
+router = APIRouter(tags=["preprocess-pipelines"], dependencies=[Depends(get_current_user)])
 
 
 @router.post("", status_code=201)
@@ -59,9 +56,10 @@ async def create_pipeline(
     payload: PreprocessPipelineCreate,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[PreprocessPipelineService, Depends(get_pipeline_service)],
-    audit: Annotated[Any, Depends(get_audit_context)],
+    claims: UserClaims = Depends(get_current_user),
 ) -> AppResponse[PreprocessPipelineRead]:
     """Create a new preprocess pipeline."""
+    audit = _build_audit_context(request, claims)
     pipeline = await service.create_pipeline(
         session,
         name=payload.name,
@@ -161,9 +159,10 @@ async def update_pipeline(
     payload: PreprocessPipelineUpdate,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[PreprocessPipelineService, Depends(get_pipeline_service)],
-    audit: Annotated[Any, Depends(get_audit_context)],
+    claims: UserClaims = Depends(get_current_user),
 ) -> AppResponse[PreprocessPipelineRead]:
     """Update a preprocess pipeline."""
+    audit = _build_audit_context(request, claims)
     pipeline = await service.update_pipeline(
         session,
         pipeline_id,
@@ -212,11 +211,13 @@ async def update_pipeline(
 
 @router.delete("/{pipeline_id}", status_code=204)
 async def delete_pipeline(
+    request: Request,
     pipeline_id: int,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[PreprocessPipelineService, Depends(get_pipeline_service)],
-    audit: Annotated[Any, Depends(get_audit_context)],
+    claims: UserClaims = Depends(get_current_user),
 ) -> None:
     """Delete a preprocess pipeline (soft delete)."""
+    audit = _build_audit_context(request, claims)
     await service.delete_pipeline(session, pipeline_id, audit=audit)
     await session.commit()
